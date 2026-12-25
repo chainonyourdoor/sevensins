@@ -660,8 +660,11 @@ pub fn import_agy_vault_zip(
         if entry.is_dir() {
             continue;
         }
-        let name = entry
+        let raw_name = entry
             .name()
+            .map_err(|e| format!("ZIP entry name error: {e}"))?
+            .into_owned();
+        let name = raw_name
             .trim_start_matches('/')
             .trim_start_matches("./")
             .to_string();
