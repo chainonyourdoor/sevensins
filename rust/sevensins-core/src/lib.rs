@@ -246,7 +246,7 @@ impl SevensinsCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::fs::{self, File};
     use std::io::{Cursor, Read, Write};
     use std::net::TcpListener;
     use std::os::unix::fs::PermissionsExt;

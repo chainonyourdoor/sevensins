@@ -18,6 +18,7 @@ pub struct HttpClient {
 
 impl HttpClient {
     pub fn new() -> Self {
+        #[allow(deprecated)]
         let crypto = Arc::new(rustls::crypto::ring::default_provider());
         let make_tls = || {
             TlsConfig::builder()

@@ -565,7 +565,10 @@ where
             let mut entry = archive
                 .by_index(i)
                 .map_err(|e| CoreError::msg(format!("ZIP read error: {e}")))?;
-            let raw_name = entry.name().to_string();
+            let raw_name = entry
+                .name()
+                .map_err(|e| CoreError::msg(format!("ZIP entry name error: {e}")))?
+                .into_owned();
             let name = raw_name.trim_start_matches("./").to_string();
             if name == "SYMLINKS.txt" {
                 let mut text = String::new();
