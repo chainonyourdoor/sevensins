@@ -1,7 +1,32 @@
 name: Build APK
+run-name: "sevensins · ${{ inputs.run_mode }} → ${{ inputs.delivery_target }}"
 
 on:
   workflow_dispatch:
+    inputs:
+      run_mode:
+        description: "Run Mode"
+        type: choice
+        default: "Build"
+        options:
+          - "Build"
+          - "Release"
+      delivery_target:
+        description: "Send Result To"
+        type: choice
+        default: "Private"
+        options:
+          - "Private"
+          - "Community"
+          - "Skip"
+      changelog:
+        description: "Changelog on Post (separate items with ;)"
+        type: string
+        default: ""
+      thread_id:
+        description: "Optional Telegram Topic/Thread ID (Community)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -60,7 +85,9 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "SIGNED_RELEASE=1" >> "$GITHUB_ENV"
           else
+            echo "SIGNED_RELEASE=0" >> "$GITHUB_ENV"
             echo "::warning::KEYSTORE_B64 secret not set; falling back to ephemeral debug keystore"
           fi
 
@@ -69,13 +96,73 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           gradle :app:assembleRelease --no-daemon --stacktrace
+          APP_VERSION=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | cut -d'"' -f2)
+          DAEMON_VERSION=$(grep -oE '^version\s*=\s*"[^"]+"' daemon/Cargo.toml | head -n1 | cut -d'"' -f2)
           APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
-          cp "$APK" "$RUNNER_TEMP/sevensins.apk"
-          ls -lh "$RUNNER_TEMP/sevensins.apk"
+          APK_NAME="sevensins-v${APP_VERSION}-b${GITHUB_RUN_NUMBER}.apk"
+          cp "$APK" "$RUNNER_TEMP/$APK_NAME"
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          echo "DAEMON_VERSION=$DAEMON_VERSION" >> "$GITHUB_ENV"
+          echo "APK_PATH=$RUNNER_TEMP/$APK_NAME" >> "$GITHUB_ENV"
+          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
+          ls -lh "$RUNNER_TEMP/$APK_NAME"
 
-      - name: Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v7
         with:
           name: sevensins
-          path: ${{ runner.temp }}/sevensins.apk
+          path: ${{ env.APK_PATH }}
           archive: false
+
+      - name: Start Local Bot API
+        if: inputs.delivery_target != 'Skip'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID:    ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH:  ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
+            echo "TELEGRAM_API_BASE=https://api.telegram.org" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ -n "$TELEGRAM_API_ID" ] && [ -n "$TELEGRAM_API_HASH" ]; then
+            docker run -d --name tg-bot-api -p 8081:8081 \
+              -e TELEGRAM_API_ID="${TELEGRAM_API_ID}" \
+              -e TELEGRAM_API_HASH="${TELEGRAM_API_HASH}" \
+              -e TELEGRAM_LOCAL=true \
+              aiogram/telegram-bot-api:latest
+            for _ in $(seq 1 30); do
+              if curl -sf "http://localhost:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
+                echo "TELEGRAM_API_BASE=http://localhost:8081" >> "$GITHUB_ENV"
+                echo "LOCAL_BOT_API_STARTED=1" >> "$GITHUB_ENV"
+                exit 0
+              fi
+              sleep 1
+            done
+            docker logs tg-bot-api
+            exit 1
+          else
+            echo "TELEGRAM_API_BASE=https://api.telegram.org" >> "$GITHUB_ENV"
+          fi
+
+      - name: Send Telegram Post
+        if: inputs.delivery_target != 'Skip'
+        env:
+          TELEGRAM_BOT_TOKEN:        ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID:          ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_CHANNEL_ID:       ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          TELEGRAM_PERSONAL_CHAT_ID: ${{ secrets.TELEGRAM_PERSONAL_CHAT_ID }}
+          TELEGRAM_THREAD_ID:        ${{ secrets.TELEGRAM_THREAD_ID }}
+          DELIVERY_TARGET:           ${{ inputs.delivery_target }}
+          RUN_MODE:                  ${{ inputs.run_mode }}
+          CHANGELOG:                 ${{ inputs.changelog }}
+          THREAD_ID_INPUT:           ${{ inputs.thread_id }}
+          ROOT_DIR:                  ${{ github.workspace }}
+          BUILD_NUMBER:              ${{ github.run_number }}
+          GIT_SHA:                   ${{ github.sha }}
+        run: python3 scripts/telegram_post.py
+
+      - name: Stop Local Bot API
+        if: always() && env.LOCAL_BOT_API_STARTED == '1'
+        run: docker rm -f tg-bot-api || true
