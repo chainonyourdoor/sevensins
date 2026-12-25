@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
@@ -38,10 +39,12 @@ import com.seven.sins.ui.theme.LocalClaudeColors
 fun ClaudeSparkMark(
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
-    @Suppress("UNUSED_PARAMETER") color: Color = Color.Unspecified,
+    color: Color = Color.Unspecified,
     animated: Boolean = false,
     floating: Boolean = false
 ) {
+    val colors = LocalClaudeColors.current
+    val tintColor = if (color != Color.Unspecified) color else colors.textPrimary
     val scaleVal: Float
     val alphaVal: Float
     val floatOffsetY: Float
@@ -96,8 +99,9 @@ fun ClaudeSparkMark(
     ) {
         Image(
             painter = painterResource(id = R.drawable.ic_agy_logo_color),
-            contentDescription = "Antigravity",
+            contentDescription = "sevensins",
             contentScale = ContentScale.Fit,
+            colorFilter = ColorFilter.tint(tintColor),
             modifier = Modifier
                 .size(size)
                 .offset(y = floatOffsetY.dp)
