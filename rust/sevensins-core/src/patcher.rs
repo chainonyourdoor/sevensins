@@ -2,11 +2,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-pub const APP_DATA: &str = "/data/data/com.seven.sins";
-pub const TERMUX_FILES: &str = "/data/data/com.termux/files";
 pub const PREFIX: &str = "/data/data/com.seven.sins/app_u";
-pub const HOME: &str = "/data/data/com.seven.sins/app_hm";
-pub const GLIBC: &str = "/data/data/com.seven.sins/app_glibc00";
 pub const DEB_ROOT: &str = "data/data/com.termux/files/usr/";
 
 pub const REPLACEMENTS: [(&[u8], &[u8]); 3] = [
