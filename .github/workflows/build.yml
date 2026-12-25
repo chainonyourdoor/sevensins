@@ -78,11 +78,14 @@ jobs:
       - name: Build APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle :app:assembleRelease --no-daemon --build-cache --stacktrace
+        run: |
+          gradle :app:assembleRelease --no-daemon --build-cache --stacktrace
+          APK_FILE=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          cp "$APK_FILE" "$RUNNER_TEMP/sevensins.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: sevensins-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ runner.temp }}/sevensins.apk
+          archive: false
           if-no-files-found: error
