@@ -49,6 +49,9 @@ import com.seven.sins.ui.theme.LocalAppFontFamily
 import com.seven.sins.ui.theme.LocalClaudeColors
 import com.seven.sins.ui.theme.resolveStrings
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -154,6 +157,14 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.RequestMultiplePermissions()
             ) { resumeTick.value++ }
 
+            val vaultExportLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/zip")
+            ) { uri -> if (uri != null) vm.exportAgyVault(uri) }
+
+            val vaultImportLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri -> if (uri != null) vm.importAgyVault(uri) }
+
             ClaudeTheme(
                 themeMode = prefs.themeMode,
                 dynamicColor = prefs.dynamicColor,
@@ -226,6 +237,17 @@ class MainActivity : ComponentActivity() {
                             onSwitchAccount = { vm.switchAccount(it) },
                             onLoginAccount = { pid -> vm.startOAuthLogin(pid) },
                             onLogoutAccount = { vm.logoutAccount(it) },
+                            onBackupAgyVault = {
+                                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                                runCatching { vaultExportLauncher.launch("sevensins-agy-accounts-$stamp.zip") }
+                            },
+                            onRestoreAgyVault = {
+                                runCatching {
+                                    vaultImportLauncher.launch(
+                                        arrayOf("application/zip", "application/octet-stream", "*/*")
+                                    )
+                                }
+                            },
                             onToggleMemory = { vm.setMemoryEnabled(it) },
                             onAddMemory = { vm.addMemory(it) },
                             onDeleteMemory = { vm.deleteMemory(it) },

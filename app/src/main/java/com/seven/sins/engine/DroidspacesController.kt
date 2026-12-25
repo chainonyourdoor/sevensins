@@ -41,6 +41,8 @@ ExecStart=/usr/local/bin/sevensinsd
 Environment=SEVENSINS_BIND=0.0.0.0:8787
 Environment=SEVENSINS_HOME=/root
 Environment=HOME=/root
+Environment=GODEBUG=netdns=cgo
+Environment=AGY_AUTO_UPDATE=0
 Environment=PATH=/usr/local/bin:/opt/hermes/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 Restart=always
 RestartSec=2

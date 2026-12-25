@@ -108,6 +108,8 @@ class AttachmentManager(private val context: Context) {
     fun formatDisplayPath(raw: String): String = when {
         raw == "/storage/emulated/0" -> "/sdcard"
         raw.startsWith("/storage/emulated/0/") -> "/sdcard/${raw.removePrefix("/storage/emulated/0/")}"
+        raw == "/data/data/com.seven.sins/app_hm" -> "~/workspace"
+        raw.startsWith("/data/data/com.seven.sins/app_hm/") -> "~/workspace/${raw.removePrefix("/data/data/com.seven.sins/app_hm/")}"
         raw == "/root" -> "~"
         raw.startsWith("/root/") -> "~/${raw.removePrefix("/root/")}"
         else -> raw

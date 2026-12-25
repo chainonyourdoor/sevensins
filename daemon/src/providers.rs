@@ -1,21 +1,40 @@
-use crate::config::{atomic_write, DaemonPaths, DaemonPrefs};
+use crate::config::{atomic_write, save_daemon_prefs, DaemonPaths, DaemonPrefs};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::{Cursor, Read, Write};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 pub const AGY_PROFILE_IDS: [&str; 3] = ["1", "2", "3"];
-pub const AGY_AUTH_FILES: [&str; 6] = [
+const AGY_TOKEN_FILE: &str = "antigravity-oauth-token-unified";
+const VAULT_ENTRY_LIMIT: usize = 4 * 1024 * 1024;
+pub const AGY_AUTH_FILES: [&str; 8] = [
     "antigravity-oauth-token-unified",
     "antigravity-oauth-token-unified-session",
     "installation_id",
     "jetski_state.pbtxt",
+    "cache/default_project_id.txt",
+    "cache/onboarding.json",
     "google_accounts.json",
     "oauth_creds.json",
 ];
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct VaultManifest {
+    #[serde(default)]
+    version: i32,
+    #[serde(rename = "activeProfile", default)]
+    active_profile: String,
+    #[serde(rename = "profileEmails", default)]
+    profile_emails: HashMap<String, String>,
+    #[serde(rename = "exportedAt", default)]
+    exported_at: u64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -539,6 +558,181 @@ pub fn collect_provider_env(store: &ProvidersStore) -> BTreeMap<String, String> 
     env
 }
 
+fn read_zip_limited<R: Read>(mut reader: R) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| format!("ZIP read error: {e}"))?;
+        if n == 0 {
+            return Ok(out);
+        }
+        if out.len() + n > VAULT_ENTRY_LIMIT {
+            return Err("Backup entry exceeds size limit".to_string());
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
+pub fn export_agy_vault_zip(
+    paths: &DaemonPaths,
+    prefs: &DaemonPrefs,
+) -> Result<(Vec<u8>, usize), String> {
+    let active = if AGY_PROFILE_IDS.contains(&prefs.active_agy_profile.as_str()) {
+        prefs.active_agy_profile.as_str()
+    } else {
+        "1"
+    };
+    let live = paths.agy_live_auth_dir();
+    if has_agy_token(&live) {
+        let _ = copy_agy_auth_bundle(&live, &paths.agy_profile_auth_dir(active));
+    }
+
+    let mut exported = Vec::new();
+    let mut emails_out = HashMap::new();
+    for slot in AGY_PROFILE_IDS {
+        if has_agy_token(&paths.agy_profile_auth_dir(slot)) {
+            exported.push(slot);
+            if let Some(email) = prefs.agy_profile_emails.get(slot) {
+                if !email.trim().is_empty() {
+                    emails_out.insert(slot.to_string(), email.clone());
+                }
+            }
+        }
+    }
+    if exported.is_empty() {
+        return Err("No signed-in Antigravity account to backup".to_string());
+    }
+
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    for slot in &exported {
+        let dir = paths.agy_profile_auth_dir(slot);
+        for rel in AGY_AUTH_FILES {
+            let src = dir.join(rel);
+            if !src.is_file() {
+                continue;
+            }
+            let bytes = fs::read(&src).map_err(|e| format!("Read auth file failed: {e}"))?;
+            zip.start_file(format!("profiles/{slot}/{rel}"), opts)
+                .map_err(|e| format!("ZIP write error: {e}"))?;
+            zip.write_all(&bytes)
+                .map_err(|e| format!("ZIP write error: {e}"))?;
+        }
+    }
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let manifest = VaultManifest {
+        version: 1,
+        active_profile: active.to_string(),
+        profile_emails: emails_out,
+        exported_at: now_ms,
+    };
+    let manifest_json = serde_json::to_vec_pretty(&manifest)
+        .map_err(|e| format!("Manifest encode error: {e}"))?;
+    zip.start_file("manifest.json", opts)
+        .map_err(|e| format!("ZIP write error: {e}"))?;
+    zip.write_all(&manifest_json)
+        .map_err(|e| format!("ZIP write error: {e}"))?;
+    let cursor = zip.finish().map_err(|e| format!("ZIP finish error: {e}"))?;
+
+    Ok((cursor.into_inner(), exported.len()))
+}
+
+pub fn import_agy_vault_zip(
+    paths: &DaemonPaths,
+    prefs: &mut DaemonPrefs,
+    zip_bytes: &[u8],
+) -> Result<usize, String> {
+    let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
+        .map_err(|e| format!("Invalid backup ZIP: {e}"))?;
+
+    let mut staged: BTreeMap<String, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
+    let mut manifest = VaultManifest::default();
+
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("ZIP entry error: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry
+            .name()
+            .trim_start_matches('/')
+            .trim_start_matches("./")
+            .to_string();
+        if name.contains("..") {
+            continue;
+        }
+        if name == "manifest.json" {
+            let bytes = read_zip_limited(entry)?;
+            if let Ok(parsed) = serde_json::from_slice::<VaultManifest>(&bytes) {
+                manifest = parsed;
+            }
+            continue;
+        }
+        if let Some(rest) = name.strip_prefix("profiles/") {
+            if let Some((slot, rel)) = rest.split_once('/') {
+                if AGY_PROFILE_IDS.contains(&slot) && AGY_AUTH_FILES.contains(&rel) {
+                    let bytes = read_zip_limited(entry)?;
+                    staged
+                        .entry(slot.to_string())
+                        .or_default()
+                        .insert(rel.to_string(), bytes);
+                }
+            }
+        }
+    }
+
+    let usable: BTreeMap<String, BTreeMap<String, Vec<u8>>> = staged
+        .into_iter()
+        .filter(|(_, files)| {
+            files
+                .get(AGY_TOKEN_FILE)
+                .map(|b| !b.is_empty())
+                .unwrap_or(false)
+        })
+        .collect();
+
+    if usable.is_empty() {
+        return Err("Invalid backup ZIP: no Antigravity account tokens found".to_string());
+    }
+
+    for (slot, files) in &usable {
+        let dir = paths.agy_profile_auth_dir(slot);
+        clear_agy_auth_dir(&dir);
+        for (rel, data) in files {
+            atomic_write(&dir.join(rel), data, 0o600)
+                .map_err(|e| format!("Failed writing restored file: {e}"))?;
+        }
+        if let Some(email) = manifest.profile_emails.get(slot) {
+            if !email.trim().is_empty() {
+                prefs.agy_profile_emails.insert(slot.clone(), email.clone());
+            }
+        }
+    }
+
+    let chosen = if usable.contains_key(&manifest.active_profile) {
+        manifest.active_profile
+    } else {
+        usable
+            .keys()
+            .next()
+            .cloned()
+            .unwrap_or_else(|| "1".to_string())
+    };
+    copy_agy_auth_bundle(&paths.agy_profile_auth_dir(&chosen), &paths.agy_live_auth_dir())
+        .map_err(|e| format!("Failed activating restored profile: {e}"))?;
+    prefs.active_agy_profile = chosen;
+    let _ = save_daemon_prefs(paths, prefs);
+
+    Ok(usable.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,5 +787,60 @@ mod tests {
         assert_eq!(oc["provider"]["my-anthropic"]["npm"], "@ai-sdk/anthropic");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vault_export_and_import_roundtrip() {
+        let dir1 = std::env::temp_dir().join(format!("sevensins-vault1-{}", uuid::Uuid::new_v4()));
+        let dir2 = std::env::temp_dir().join(format!("sevensins-vault2-{}", uuid::Uuid::new_v4()));
+        let p1 = DaemonPaths::for_test(&dir1);
+        let p2 = DaemonPaths::for_test(&dir2);
+        p1.ensure_dirs().unwrap();
+        p2.ensure_dirs().unwrap();
+
+        atomic_write(
+            &p1.agy_live_auth_dir().join(AGY_TOKEN_FILE),
+            b"tok-slot-1",
+            0o600,
+        )
+        .unwrap();
+        atomic_write(
+            &p1.agy_profile_auth_dir("2").join(AGY_TOKEN_FILE),
+            b"tok-slot-2",
+            0o600,
+        )
+        .unwrap();
+
+        let mut prefs1 = DaemonPrefs::default();
+        prefs1.active_agy_profile = "1".to_string();
+        prefs1
+            .agy_profile_emails
+            .insert("1".to_string(), "one@example.com".to_string());
+        prefs1
+            .agy_profile_emails
+            .insert("2".to_string(), "two@example.com".to_string());
+
+        let (zip_bytes, count) = export_agy_vault_zip(&p1, &prefs1).unwrap();
+        assert_eq!(count, 2);
+
+        let mut prefs2 = DaemonPrefs::default();
+        let imported = import_agy_vault_zip(&p2, &mut prefs2, &zip_bytes).unwrap();
+        assert_eq!(imported, 2);
+        assert_eq!(prefs2.active_agy_profile, "1");
+        assert_eq!(
+            prefs2.agy_profile_emails.get("2").map(String::as_str),
+            Some("two@example.com")
+        );
+        assert_eq!(
+            fs::read(p2.agy_live_auth_dir().join(AGY_TOKEN_FILE)).unwrap(),
+            b"tok-slot-1"
+        );
+        assert_eq!(
+            fs::read(p2.agy_profile_auth_dir("2").join(AGY_TOKEN_FILE)).unwrap(),
+            b"tok-slot-2"
+        );
+
+        let _ = fs::remove_dir_all(&dir1);
+        let _ = fs::remove_dir_all(&dir2);
     }
 }

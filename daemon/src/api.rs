@@ -66,6 +66,8 @@ pub fn build_router(state: AppState, token: AuthToken) -> Router {
         .route("/api/providers/{id}/test", post(test_provider_route))
         .route("/api/agy/profiles/switch", post(switch_agy_profile))
         .route("/api/agy/profiles/{id}/logout", post(logout_agy_profile))
+        .route("/api/agy/vault/export", get(export_agy_vault))
+        .route("/api/agy/vault/import", post(import_agy_vault))
         .route("/api/agy/usage", get(get_agy_usage))
         .route("/api/agy/oauth/state", get(get_agy_oauth_state))
         .route("/api/agy/oauth/start", post(start_agy_oauth))
@@ -516,6 +518,50 @@ async fn logout_agy_profile(
 ) -> impl IntoResponse {
     state.hub.logout_agy_profile(&id).await;
     Json(json!({ "ok": true, "state": state.hub.snapshot().await }))
+}
+
+async fn export_agy_vault(State(state): State<AppState>) -> impl IntoResponse {
+    match state.hub.export_agy_vault_zip().await {
+        Ok((bytes, count)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/zip".to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"sevensins-agy-accounts.zip\"".to_string(),
+                ),
+                (
+                    header::HeaderName::from_static("x-exported-count"),
+                    count.to_string(),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn import_agy_vault(
+    State(state): State<AppState>,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    if body.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Empty backup file" })),
+        )
+            .into_response();
+    }
+    match state.hub.import_agy_vault_zip(&body).await {
+        Ok(count) => Json(json!({
+            "ok": true,
+            "imported_count": count,
+            "state": state.hub.snapshot().await
+        }))
+        .into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
 }
 
 async fn get_agy_usage(State(state): State<AppState>) -> impl IntoResponse {

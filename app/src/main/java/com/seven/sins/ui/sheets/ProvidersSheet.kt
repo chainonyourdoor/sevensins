@@ -24,8 +24,10 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -85,7 +87,9 @@ fun ProvidersBottomSheet(
     onTestProvider: suspend (String) -> ProviderTestResult,
     onSwitchAgyAccount: (String) -> Unit,
     onLoginAgyAccount: (String) -> Unit,
-    onLogoutAgyAccount: (String) -> Unit
+    onLogoutAgyAccount: (String) -> Unit,
+    onBackupAgyVault: () -> Unit,
+    onRestoreAgyVault: () -> Unit
 ) {
     val colors = LocalClaudeColors.current
     val appFont = LocalAppFontFamily.current
@@ -640,6 +644,31 @@ fun ProvidersBottomSheet(
                             }
                         }
                     }
+                }
+            }
+
+            val hasSignedInAgy = agyProfiles.any { it.signedIn }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TonalPillButton(
+                    icon = Icons.Outlined.Download,
+                    label = "Backup ZIP",
+                    containerColor = if (hasSignedInAgy) colors.bgSurface else colors.bgSurface.copy(alpha = 0.5f),
+                    contentColor = if (hasSignedInAgy) colors.textPrimary else colors.textTertiary,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (hasSignedInAgy) onBackupAgyVault()
+                }
+                TonalPillButton(
+                    icon = Icons.Outlined.Upload,
+                    label = "Restore ZIP",
+                    containerColor = colors.bgSurface,
+                    contentColor = colors.textPrimary,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onRestoreAgyVault()
                 }
             }
         }

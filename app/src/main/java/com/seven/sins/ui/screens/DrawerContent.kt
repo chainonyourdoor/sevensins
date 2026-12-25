@@ -72,6 +72,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -626,7 +627,10 @@ private fun DrawerFooterRow(
             fontFamily = appFont,
             fontSize = 13.5.sp,
             color = colors.textPrimary,
-            modifier = Modifier.weight(1f)
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (trailing.isNullOrBlank()) Modifier.weight(1f) else Modifier
         )
         if (!trailing.isNullOrBlank()) {
             Text(
@@ -634,8 +638,10 @@ private fun DrawerFooterRow(
                 fontFamily = if (monoTrailing) JetBrainsMonoFamily else appFont,
                 fontSize = 11.5.sp,
                 color = colors.textSecondary,
+                textAlign = TextAlign.End,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
         }
     }

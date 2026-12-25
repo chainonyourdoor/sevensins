@@ -31,6 +31,7 @@ import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 
 private fun JSONObject.optNullableString(key: String): String? =
     if (isNull(key)) null else optString(key, "").ifBlank { null }
@@ -762,6 +763,40 @@ class DaemonClient(private val context: Context) {
         }
     }
 
+    suspend fun exportAgyVaultZip(): Result<Pair<ByteArray, Int>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = authedRequest("/api/agy/vault/export").get().build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val body = resp.body.string()
+                    val err = runCatching { JSONObject(body).optNullableString("error") }.getOrNull().orEmpty()
+                    throw RuntimeException(err.ifBlank { "Backup HTTP ${resp.code}" })
+                }
+                val bytes = resp.body.bytes()
+                val count = resp.header("X-Exported-Count")?.toIntOrNull() ?: 1
+                bytes to count
+            }
+        }
+    }
+
+    suspend fun importAgyVaultZip(zipBytes: ByteArray): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = authedRequest("/api/agy/vault/import")
+                .post(zipBytes.toRequestBody("application/zip".toMediaType()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val body = resp.body.string()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(body).optNullableString("error") }.getOrNull().orEmpty()
+                    throw RuntimeException(err.ifBlank { "Restore HTTP ${resp.code}" })
+                }
+                val j = if (body.isBlank()) JSONObject() else JSONObject(body)
+                j.optJSONObject("state")?.let { applyHubState(it) }
+                j.optInt("imported_count", 1)
+            }
+        }
+    }
+
     suspend fun refreshAgyQuota() {
         _quota.update { it.copy(loading = true, error = null) }
         getJson("/api/agy/usage").onSuccess { j ->
@@ -771,28 +806,68 @@ class DaemonClient(private val context: Context) {
                 return@onSuccess
             }
             val data = j.optJSONObject("command")?.optJSONObject("data") ?: j
-            val email = data.optNullableString("email")
+            val email = j.optNullableString("email")
+                ?: data.optNullableString("email")
+                ?: _uiState.value.activeEmail
             val tier = data.optNullableString("plan") ?: data.optNullableString("tier")
             val rows = mutableListOf<QuotaRow>()
             data.optJSONArray("groups")?.let { groups ->
                 for (g in 0 until groups.length()) {
                     val grp = groups.optJSONObject(g) ?: continue
-                    val gName = grp.optString("name", "")
+                    val gName = grp.optString("name", "Models")
                     val buckets = grp.optJSONArray("buckets") ?: continue
                     for (b in 0 until buckets.length()) {
                         val bk = buckets.optJSONObject(b) ?: continue
-                        val pct = if (bk.has("remainingPercent")) bk.optInt("remainingPercent") else null
+                        val disabled = bk.optBoolean("disabled", false)
+                        val pct: Int? = when {
+                            disabled -> null
+                            bk.has("remaining_fraction") && !bk.isNull("remaining_fraction") ->
+                                (bk.optDouble("remaining_fraction") * 100.0).roundToInt().coerceIn(0, 100)
+                            bk.has("remainingPercent") && !bk.isNull("remainingPercent") ->
+                                bk.optInt("remainingPercent").coerceIn(0, 100)
+                            else -> null
+                        }
+                        val remainingText = when {
+                            disabled -> "Disabled"
+                            !bk.optNullableString("remaining").isNullOrBlank() -> bk.optString("remaining")
+                            pct != null -> "$pct%"
+                            else -> "?"
+                        }
                         rows.add(
                             QuotaRow(
                                 group = gName,
-                                label = bk.optString("label", bk.optString("name", "")),
-                                remaining = bk.optString("remaining", pct?.let { "$it%" } ?: ""),
+                                label = bk.optNullableString("label")
+                                    ?: bk.optNullableString("name")
+                                    ?: bk.optString("window", "Limit"),
+                                remaining = remainingText,
                                 percent = pct,
-                                disabled = bk.optBoolean("disabled", false),
-                                resetAt = bk.optNullableString("resetAt"),
+                                disabled = disabled,
+                                resetAt = bk.optNullableString("reset_time") ?: bk.optNullableString("resetAt"),
                                 description = bk.optNullableString("description")
                             )
                         )
+                    }
+                }
+            }
+            if (rows.isEmpty()) {
+                val fallback = j.optNullableString("response")
+                if (!fallback.isNullOrBlank()) {
+                    for (line in fallback.lines()) {
+                        val parts = line.trim().split('\t').map { it.trim() }
+                        if (parts.size >= 3) {
+                            val disabled = parts[2].equals("disabled", ignoreCase = true)
+                            val pct = if (disabled) null else parts[2].filter { it.isDigit() }.toIntOrNull()
+                            rows.add(
+                                QuotaRow(
+                                    group = parts[0],
+                                    label = parts[1],
+                                    remaining = if (disabled) "Disabled" else parts[2],
+                                    percent = pct,
+                                    disabled = disabled,
+                                    resetAt = parts.getOrNull(3)?.ifBlank { null }
+                                )
+                            )
+                        }
                     }
                 }
             }

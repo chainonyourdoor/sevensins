@@ -1,6 +1,7 @@
 package com.seven.sins.ui.sheets
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -315,12 +317,24 @@ fun ContainerToolsBottomSheet(
                                     fontSize = 12.5.sp,
                                     color = if (selected) colors.onAccent else colors.textPrimary
                                 )
-                                Text(
-                                    text = if (c.running) "●" else "○",
-                                    fontSize = 10.sp,
-                                    color = if (selected) colors.onAccent
-                                    else if (c.running) colors.success else colors.textTertiary
-                                )
+                                val isLightAccent = selected && colors.accent.luminance() > 0.45f
+                                if (c.running) {
+                                    val dotColor = if (isLightAccent) Color(0xFF16A34A) else Color(0xFF22C55E)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                } else {
+                                    val ringColor = if (selected) colors.onAccent.copy(alpha = 0.5f) else colors.textTertiary
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .border(1.5.dp, ringColor, CircleShape)
+                                    )
+                                }
                             }
                         }
                     }

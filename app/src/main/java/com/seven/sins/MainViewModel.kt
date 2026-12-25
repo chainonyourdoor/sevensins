@@ -463,6 +463,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { daemon.cancelAgyOAuth() }
     }
 
+    fun exportAgyVault(uri: Uri) {
+        viewModelScope.launch {
+            daemon.exportAgyVaultZip().onSuccess { (bytes, count) ->
+                val writeRes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(bytes)
+                            out.flush()
+                        } ?: throw RuntimeException("Cannot open destination file")
+                    }
+                }
+                writeRes.onSuccess {
+                    showToast(
+                        if (s().isId) "Backup berhasil ($count akun Antigravity)"
+                        else "Backup saved ($count Antigravity account(s))"
+                    )
+                }.onFailure { e ->
+                    showToast(e.message ?: "Failed writing backup")
+                }
+            }.onFailure { e ->
+                showToast(e.message ?: "Backup failed")
+            }
+        }
+    }
+
+    fun importAgyVault(uri: Uri) {
+        viewModelScope.launch {
+            val readRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw RuntimeException("Cannot open backup file")
+                }
+            }
+            readRes.onFailure { e ->
+                showToast(e.message ?: "Failed reading backup")
+                return@launch
+            }
+            val bytes = readRes.getOrNull() ?: return@launch
+            withRefreshVeil {
+                daemon.importAgyVaultZip(bytes).onSuccess { count ->
+                    showToast(
+                        if (s().isId) "Restore berhasil ($count akun Antigravity)"
+                        else "Restored $count Antigravity account(s)"
+                    )
+                }.onFailure { e ->
+                    showToast(e.message ?: "Restore failed")
+                }
+            }
+        }
+    }
+
     fun setMemoryEnabled(enabled: Boolean) {
         viewModelScope.launch { daemon.toggleMemoryEnabled(enabled) }
     }

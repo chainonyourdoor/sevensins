@@ -1,7 +1,8 @@
 use crate::config::{load_daemon_prefs, save_daemon_prefs, AgentKind, DaemonPaths, DaemonPrefs};
 use crate::providers::{
-    collect_provider_env, copy_agy_auth_bundle, has_agy_token, list_agy_profiles, load_providers,
-    logout_agy_profile, switch_agy_profile, AgyProfileView,
+    collect_provider_env, copy_agy_auth_bundle, export_agy_vault_zip, has_agy_token,
+    import_agy_vault_zip, list_agy_profiles, load_providers, logout_agy_profile,
+    switch_agy_profile, AgyProfileView,
 };
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -312,6 +313,8 @@ impl AcpHub {
         env.insert("TERM".to_string(), "xterm-256color".to_string());
         env.insert("LANG".to_string(), "C.UTF-8".to_string());
         env.insert("NO_COLOR".to_string(), "1".to_string());
+        env.insert("GODEBUG".to_string(), "netdns=cgo".to_string());
+        env.insert("AGY_AUTO_UPDATE".to_string(), "0".to_string());
 
         let store = load_providers(&self.paths);
         for (k, v) in collect_provider_env(&store) {
@@ -542,15 +545,26 @@ impl AcpHub {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                {
+                let need_email = {
                     let mut inner = self.inner.lock().await;
                     inner.ready = true;
                     inner.starting = false;
                     inner.agent_name = name;
                     inner.agent_version = ver;
                     inner.last_error = None;
-                }
+                    agent == AgentKind::Agy
+                        && !inner
+                            .prefs
+                            .agy_profile_emails
+                            .contains_key(&inner.prefs.active_agy_profile)
+                };
                 self.broadcast_state().await;
+                if need_email {
+                    let hub_bg = Arc::clone(self);
+                    tokio::spawn(async move {
+                        let _ = hub_bg.refresh_agy_email().await;
+                    });
+                }
                 Ok(())
             }
             Err(e) => {
@@ -1333,6 +1347,16 @@ impl AcpHub {
             let _ = self.refresh_sessions().await;
             let _ = self.new_session(None).await;
         }
+        let missing_email = {
+            let inner = self.inner.lock().await;
+            !inner
+                .prefs
+                .agy_profile_emails
+                .contains_key(&inner.prefs.active_agy_profile)
+        };
+        if missing_email {
+            let _ = self.refresh_agy_email().await;
+        }
         self.broadcast_state().await;
         Ok(())
     }
@@ -1350,10 +1374,81 @@ impl AcpHub {
         self.broadcast_state().await;
     }
 
-    pub async fn agy_quota(&self) -> Value {
+    pub async fn refresh_agy_email(self: &Arc<Self>) -> Option<String> {
+        let bin = self.paths.agent_binary(AgentKind::Agy)?;
+        let out = tokio::time::timeout(
+            Duration::from_secs(15),
+            Command::new(bin)
+                .args(["login", "--status"])
+                .envs(self.build_agent_env(&self.paths.home_dir.to_string_lossy()))
+                .output(),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let email = parse_signed_in_email(&combined)?;
+        {
+            let mut inner = self.inner.lock().await;
+            let active = inner.prefs.active_agy_profile.clone();
+            inner.prefs.agy_profile_emails.insert(active, email.clone());
+            let _ = save_daemon_prefs(&self.paths, &inner.prefs);
+        }
+        self.broadcast_state().await;
+        Some(email)
+    }
+
+    pub async fn export_agy_vault_zip(self: &Arc<Self>) -> Result<(Vec<u8>, usize), String> {
+        let missing_email = {
+            let inner = self.inner.lock().await;
+            !inner
+                .prefs
+                .agy_profile_emails
+                .contains_key(&inner.prefs.active_agy_profile)
+        };
+        if missing_email {
+            let _ = self.refresh_agy_email().await;
+        }
+        let prefs = self.inner.lock().await.prefs.clone();
+        export_agy_vault_zip(&self.paths, &prefs)
+    }
+
+    pub async fn import_agy_vault_zip(self: &Arc<Self>, zip_bytes: &[u8]) -> Result<usize, String> {
+        let (count, is_agy) = {
+            let mut inner = self.inner.lock().await;
+            let count = import_agy_vault_zip(&self.paths, &mut inner.prefs, zip_bytes)?;
+            let _ = save_daemon_prefs(&self.paths, &inner.prefs);
+            (count, inner.prefs.active_agent == AgentKind::Agy)
+        };
+        if is_agy {
+            self.stop_process().await;
+            let _ = self.ensure_started().await;
+            let _ = self.refresh_sessions().await;
+        }
+        let _ = self.refresh_agy_email().await;
+        self.broadcast_state().await;
+        Ok(count)
+    }
+
+    pub async fn agy_quota(self: &Arc<Self>) -> Value {
         let Some(bin) = self.paths.agent_binary(AgentKind::Agy) else {
             return json!({ "error": "Antigravity CLI is not installed" });
         };
+        let mut active_email = {
+            let inner = self.inner.lock().await;
+            inner
+                .prefs
+                .agy_profile_emails
+                .get(&inner.prefs.active_agy_profile)
+                .cloned()
+        };
+        if active_email.is_none() {
+            active_email = self.refresh_agy_email().await;
+        }
         let out = tokio::time::timeout(
             Duration::from_secs(20),
             Command::new(bin)
@@ -1366,7 +1461,10 @@ impl AcpHub {
             Ok(Ok(o)) => {
                 let raw = String::from_utf8_lossy(&o.stdout);
                 if let Some(idx) = raw.find('{') {
-                    if let Ok(parsed) = serde_json::from_str::<Value>(&raw[idx..]) {
+                    if let Ok(mut parsed) = serde_json::from_str::<Value>(&raw[idx..]) {
+                        if let (Some(email), Some(obj)) = (active_email, parsed.as_object_mut()) {
+                            obj.entry("email".to_string()).or_insert(Value::String(email));
+                        }
                         return parsed;
                     }
                 }
@@ -1548,6 +1646,24 @@ impl AcpHub {
         }
         oa.state = OAuthLoginState::default();
     }
+}
+
+fn parse_signed_in_email(raw: &str) -> Option<String> {
+    for line in raw.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some(pos) = lower.find("signed in as") {
+            let rest = lower[pos + "signed in as".len()..].trim();
+            let token = rest
+                .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| c == '.' || c == ',' || c == ';');
+            if token.contains('@') && token.len() >= 5 {
+                return Some(token.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn get_or_create_assistant(messages: &mut Vec<ChatMessage>, streaming: bool) -> &mut ChatMessage {

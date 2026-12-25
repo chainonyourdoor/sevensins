@@ -166,6 +166,8 @@ fun ClaudeChatScreen(
     onSwitchAccount: (String) -> Unit,
     onLoginAccount: (String) -> Unit,
     onLogoutAccount: (String) -> Unit,
+    onBackupAgyVault: () -> Unit,
+    onRestoreAgyVault: () -> Unit,
     onToggleMemory: (Boolean) -> Unit,
     onAddMemory: (String) -> Unit,
     onDeleteMemory: (String) -> Unit,
@@ -361,7 +363,9 @@ fun ClaudeChatScreen(
             onTestProvider = onTestProvider,
             onSwitchAgyAccount = onSwitchAccount,
             onLoginAgyAccount = onLoginAccount,
-            onLogoutAgyAccount = onLogoutAccount
+            onLogoutAgyAccount = onLogoutAccount,
+            onBackupAgyVault = onBackupAgyVault,
+            onRestoreAgyVault = onRestoreAgyVault
         )
     }
     if (showSettingsSheet) {
