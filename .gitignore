@@ -1,0 +1,14 @@
+.gradle/
+build/
+app/build/
+app/src/main/jniLibs/
+app/src/main/java/com/seven/sins/nativecore/
+rust/sevensins-core/target/
+.idea/
+local.properties
+*.iml
+*.jks
+*.keystore
+__pycache__/
+*.pyc
+.DS_Store

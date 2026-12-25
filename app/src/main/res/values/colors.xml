@@ -1,0 +1,5 @@
+<resources>
+    <color name="claude_dark_bg">#111318</color>
+    <color name="claude_light_bg">#F9F9FF</color>
+    <color name="claude_terracotta">#B8C6F0</color>
+</resources>
