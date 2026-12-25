@@ -119,6 +119,7 @@ import com.seven.sins.engine.QuotaState
 import com.seven.sins.engine.ThemeMode
 import com.seven.sins.engine.UserPrefs
 import com.seven.sins.media.AttachmentManager
+import com.seven.sins.ui.components.rememberTapOnlyFocusModifier
 import com.seven.sins.ui.theme.JetBrainsMonoFamily
 import com.seven.sins.ui.theme.LocalAppFontFamily
 import com.seven.sins.ui.theme.LocalClaudeColors
@@ -1562,7 +1563,9 @@ fun SettingsBottomSheet(
                                     color = colors.textPrimary
                                 ),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(rememberTapOnlyFocusModifier())
                             )
                             Box(
                                 modifier = Modifier
@@ -2041,7 +2044,7 @@ fun MemoryBottomSheet(
                     if (input.isEmpty()) {
                         Text(
                             text = if (strings.isId) "Tulis hal yang harus diingat AI..."
-                            else "Add something for Antigravity to remember...",
+                            else "Add something for sevensins to remember...",
                             fontFamily = appFont,
                             fontSize = 13.5.sp,
                             color = colors.textTertiary
@@ -2057,7 +2060,9 @@ fun MemoryBottomSheet(
                         ),
                         cursorBrush = SolidColor(colors.accent),
                         maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(rememberTapOnlyFocusModifier())
                     )
                 }
                 Box(

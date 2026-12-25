@@ -68,6 +68,7 @@ import com.seven.sins.engine.EngineMode
 import com.seven.sins.engine.EngineUiState
 import com.seven.sins.engine.SessionSummary
 import com.seven.sins.ui.components.ClaudeSparkMark
+import com.seven.sins.ui.components.rememberTapOnlyFocusModifier
 import com.seven.sins.ui.theme.JetBrainsMonoFamily
 import com.seven.sins.ui.theme.LocalAppFontFamily
 import com.seven.sins.ui.theme.LocalClaudeColors
@@ -184,7 +185,7 @@ fun ClaudeDrawerContent(
                 ) {
                     ClaudeSparkMark(size = 22.dp, color = colors.textPrimary, animated = false)
                     Text(
-                        text = "Antigravity",
+                        text = "sevensins",
                         fontFamily = appFont,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 19.sp,
@@ -295,7 +296,9 @@ fun ClaudeDrawerContent(
                             color = colors.textPrimary
                         ),
                         cursorBrush = SolidColor(colors.textPrimary),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(rememberTapOnlyFocusModifier())
                     )
                 }
                 if (query.isNotEmpty()) {

@@ -1056,7 +1056,9 @@ fun ClaudeComposer(
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.Sentences
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(rememberTapOnlyFocusModifier())
                         )
                     }
                 }

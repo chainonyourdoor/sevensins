@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.seven.sins.nativecore.ToolPackInfo
 import com.seven.sins.runtime.RuntimeInstallState
+import com.seven.sins.ui.components.rememberTapOnlyFocusModifier
 import com.seven.sins.ui.theme.JetBrainsMonoFamily
 import com.seven.sins.ui.theme.LocalAppFontFamily
 import com.seven.sins.ui.theme.LocalClaudeColors
@@ -410,7 +411,9 @@ fun RuntimeManagerBottomSheet(
                             color = colors.textPrimary
                         ),
                         cursorBrush = SolidColor(colors.accent),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(rememberTapOnlyFocusModifier())
                     )
                 }
                 if (!installState.busy) {

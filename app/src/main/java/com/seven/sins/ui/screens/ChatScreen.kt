@@ -6,6 +6,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +62,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -176,6 +179,7 @@ fun ClaudeChatScreen(
     val appFont = LocalAppFontFamily.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val listState = rememberLazyListState()
 
@@ -190,6 +194,27 @@ fun ClaudeChatScreen(
     var showMemorySheet by remember { mutableStateOf(false) }
     var activeFilePreview by remember { mutableStateOf<FilePreviewData?>(null) }
     var activeLightbox by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val anyOverlayOpen = showAttachSheet || showModelSheet || showQuotaSheet ||
+        showWorkspaceSheet || showAccountsSheet || showSettingsSheet ||
+        showRuntimeSheet || showMemorySheet || activeFilePreview != null || activeLightbox != null
+
+    LaunchedEffect(anyOverlayOpen) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(drawerState.currentValue, drawerState.targetValue) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
 
     // True pixel-accurate bottom detection (works even inside 3,000px+ multi-tool assistant messages!)
     val canScrollDown by remember {
@@ -637,6 +662,12 @@ fun ClaudeChatScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    detectTapGestures(onTap = {
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                    })
+                                }
                                 .padding(horizontal = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center

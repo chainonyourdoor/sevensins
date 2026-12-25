@@ -225,7 +225,7 @@ class AcpEngine(
             ready = true,
             starting = false,
             needsLogin = false,
-            agentName = agentInfo?.optString("name", "Antigravity") ?: "Antigravity",
+            agentName = agentInfo?.optString("name", "sevensins") ?: "sevensins",
             agentVersion = agentInfo?.optString("version", "") ?: "",
             profiles = buildProfilesList(userPrefs),
             lastError = null

@@ -534,7 +534,7 @@ class LocalBridgeClient(
             busy = busy,
             starting = false,
             needsLogin = false,
-            agentName = agentInfo?.optString("name", "Antigravity") ?: "Antigravity",
+            agentName = agentInfo?.optString("name", "sevensins") ?: "sevensins",
             agentVersion = agentInfo?.optString("version", "") ?: "",
             tierName = tierObj?.optString("name", "") ?: "",
             activeProfile = st.optString("activeProfile", "1").ifBlank { "1" },

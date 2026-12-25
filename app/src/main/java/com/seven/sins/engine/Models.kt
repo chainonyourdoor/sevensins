@@ -177,7 +177,7 @@ data class EngineUiState(
     val busy: Boolean = false,
     val starting: Boolean = false,
     val needsLogin: Boolean = false,
-    val agentName: String = "Antigravity",
+    val agentName: String = "sevensins",
     val agentVersion: String = "",
     val tierName: String = "",
     val activeProfile: String = "1",
