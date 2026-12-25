@@ -64,7 +64,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: "8.14.9"
+          gradle-version: "9.9.4"
 
       - name: Prepare keystore
         env:
@@ -78,7 +78,7 @@ jobs:
       - name: Build APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: gradle :app:assembleRelease --no-daemon --build-cache --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v7

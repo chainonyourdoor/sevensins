@@ -35,6 +35,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DarkMode
@@ -47,8 +49,6 @@ import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Login
-import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Psychology
@@ -951,7 +951,7 @@ fun AccountsBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Icon(
-                    imageVector = if (activeProfile?.signedIn == true) Icons.Outlined.TaskAlt else Icons.Outlined.Login,
+                    imageVector = if (activeProfile?.signedIn == true) Icons.Outlined.TaskAlt else Icons.AutoMirrored.Outlined.Login,
                     contentDescription = null,
                     tint = colors.onHeroContainer,
                     modifier = Modifier.size(24.dp)
@@ -1070,7 +1070,7 @@ fun AccountsBottomSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (prof.signedIn) Icons.Outlined.Key else Icons.Outlined.Login,
+                                imageVector = if (prof.signedIn) Icons.Outlined.Key else Icons.AutoMirrored.Outlined.Login,
                                 contentDescription = strings.addAccount,
                                 tint = if (prof.signedIn) colors.textSecondary else colors.accent,
                                 modifier = Modifier.size(18.dp)
@@ -1086,7 +1086,7 @@ fun AccountsBottomSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Outlined.Logout,
+                                    Icons.AutoMirrored.Outlined.Logout,
                                     strings.logout,
                                     tint = colors.textSecondary,
                                     modifier = Modifier.size(18.dp)
