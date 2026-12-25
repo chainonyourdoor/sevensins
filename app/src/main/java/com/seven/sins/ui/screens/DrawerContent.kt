@@ -7,7 +7,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,10 +26,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -39,32 +42,40 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.seven.sins.engine.EngineMode
+import com.seven.sins.engine.AgentKind
 import com.seven.sins.engine.EngineUiState
 import com.seven.sins.engine.SessionSummary
 import com.seven.sins.ui.components.ClaudeSparkMark
@@ -79,9 +90,15 @@ import java.util.Locale
 @Composable
 fun ClaudeDrawerContent(
     state: EngineUiState,
+    containerName: String,
+    providersCount: Int,
+    updatableCount: Int,
+    isDrawerOpen: Boolean,
     memoryCount: Int,
     strings: UiStrings,
     formatPath: (String) -> String,
+    onSelectAgent: (AgentKind) -> Unit,
+    onClearSearchFocus: () -> Unit,
     onNewChat: () -> Unit,
     onSelectSession: (SessionSummary) -> Unit,
     onDeleteSession: (SessionSummary) -> Unit,
@@ -89,14 +106,36 @@ fun ClaudeDrawerContent(
     onOpenWorkspace: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenQuota: () -> Unit,
-    onOpenAccounts: () -> Unit,
+    onOpenProviders: () -> Unit,
+    onOpenContainerTools: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val colors = LocalClaudeColors.current
     val appFont = LocalAppFontFamily.current
     val haptic = LocalHapticFeedback.current
-    var query by remember { mutableStateOf("") }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var queryField by remember { mutableStateOf(TextFieldValue("")) }
+    val query = queryField.text
+    var isSearchEditing by remember { mutableStateOf(false) }
+    var searchHadFocus by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
     var pendingDelete by remember { mutableStateOf<SessionSummary?>(null) }
+
+    LaunchedEffect(isDrawerOpen) {
+        if (!isDrawerOpen) {
+            isSearchEditing = false
+            searchHadFocus = false
+            keyboardController?.hide()
+        }
+    }
+
+    LaunchedEffect(isSearchEditing) {
+        if (isSearchEditing) {
+            withFrameNanos { }
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     val spinDeg: Float = if (state.sessionsLoading) {
         val transition = rememberInfiniteTransition(label = "drawer_refresh_spin")
@@ -190,19 +229,17 @@ fun ClaudeDrawerContent(
                         fontSize = 19.sp,
                         color = colors.textPrimary
                     )
-                    if (state.engineMode == EngineMode.LOCAL_BRIDGE) {
-                        Text(
-                            text = if (state.bridgeConnected) "LIVE" else "OFFLINE",
-                            fontFamily = appFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            color = if (state.bridgeConnected) colors.onAccent else colors.warning,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (state.bridgeConnected) colors.accent else colors.warning.copy(alpha = 0.16f))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
+                    Text(
+                        text = if (state.connected) "LIVE" else "OFFLINE",
+                        fontFamily = appFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        color = if (state.connected) colors.onAccent else colors.warning,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (state.connected) colors.accent else colors.warning.copy(alpha = 0.16f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -259,6 +296,40 @@ fun ClaudeDrawerContent(
 
             Spacer(Modifier.height(10.dp))
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AgentKind.entries.forEach { agent ->
+                    val selected = state.activeAgent == agent
+                    val installed = agent in state.installedAgents
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) colors.heroContainer else colors.bgSurface)
+                            .clickable { onSelectAgent(agent) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = agent.displayName,
+                            fontFamily = appFont,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontSize = 11.5.sp,
+                            color = if (selected) colors.onHeroContainer
+                            else if (installed) colors.textPrimary else colors.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
             // Borderless M3 tonal Search pill
             Row(
                 modifier = Modifier
@@ -266,6 +337,14 @@ fun ClaudeDrawerContent(
                     .padding(horizontal = 14.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(colors.bgSurface)
+                    .clickable(enabled = isDrawerOpen && !isSearchEditing) {
+                        queryField = TextFieldValue(
+                            text = query,
+                            selection = TextRange(query.length)
+                        )
+                        searchHadFocus = false
+                        isSearchEditing = true
+                    }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -276,27 +355,61 @@ fun ClaudeDrawerContent(
                     tint = colors.textTertiary,
                     modifier = Modifier.size(18.dp)
                 )
-                Box(modifier = Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (isDrawerOpen && isSearchEditing) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = strings.searchChats,
+                                fontFamily = appFont,
+                                fontSize = 13.5.sp,
+                                color = colors.textTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = queryField,
+                            onValueChange = { queryField = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontFamily = appFont,
+                                fontSize = 13.5.sp,
+                                color = colors.textPrimary
+                            ),
+                            cursorBrush = SolidColor(colors.textPrimary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    onClearSearchFocus()
+                                    isSearchEditing = false
+                                    searchHadFocus = false
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester)
+                                .onFocusChanged { focusState ->
+                                    if (focusState.isFocused) {
+                                        searchHadFocus = true
+                                    } else if (searchHadFocus) {
+                                        isSearchEditing = false
+                                        searchHadFocus = false
+                                    }
+                                }
+                        )
+                    } else {
                         Text(
-                            text = strings.searchChats,
+                            text = query.ifEmpty { strings.searchChats },
                             fontFamily = appFont,
                             fontSize = 13.5.sp,
-                            color = colors.textTertiary
+                            color = if (query.isEmpty()) colors.textTertiary else colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontFamily = appFont,
-                            fontSize = 13.5.sp,
-                            color = colors.textPrimary
-                        ),
-                        cursorBrush = SolidColor(colors.textPrimary),
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
                 if (query.isNotEmpty()) {
                     Icon(
@@ -305,7 +418,12 @@ fun ClaudeDrawerContent(
                         tint = colors.textTertiary,
                         modifier = Modifier
                             .size(16.dp)
-                            .clickable { query = "" }
+                            .clickable {
+                                onClearSearchFocus()
+                                queryField = TextFieldValue("")
+                                isSearchEditing = false
+                                searchHadFocus = false
+                            }
                     )
                 }
             }
@@ -378,7 +496,6 @@ fun ClaudeDrawerContent(
                 }
             }
 
-            // BakaSU-style M3 Expressive borderless segmented footer
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -394,40 +511,45 @@ fun ClaudeDrawerContent(
                         label = strings.workspace,
                         trailing = formatPath(state.cwd),
                         monoTrailing = true,
-                        shape = m3SegmentedShape(0, 4),
+                        shape = m3SegmentedShape(0, 5),
                         onClick = onOpenWorkspace
                     )
                     DrawerFooterRow(
                         icon = Icons.Outlined.Psychology,
                         label = "Memory",
                         trailing = if (memoryCount > 0) "$memoryCount" else null,
-                        shape = m3SegmentedShape(1, 4),
+                        shape = m3SegmentedShape(1, 5),
                         onClick = onOpenMemory
                     )
                     DrawerFooterRow(
-                        icon = Icons.Outlined.DonutLarge,
-                        label = strings.quota,
-                        trailing = state.tierName.ifBlank { null },
-                        shape = m3SegmentedShape(2, 4),
-                        onClick = onOpenQuota
+                        icon = Icons.Outlined.Key,
+                        label = "Providers",
+                        trailing = if (providersCount > 0) "$providersCount" else null,
+                        shape = m3SegmentedShape(2, 5),
+                        onClick = onOpenProviders
+                    )
+                    DrawerFooterRow(
+                        icon = Icons.Outlined.Dns,
+                        label = "Container & Tools",
+                        trailing = if (updatableCount > 0) "$updatableCount upd" else containerName,
+                        shape = m3SegmentedShape(3, 5),
+                        onClick = onOpenContainerTools
                     )
                     DrawerFooterRow(
                         icon = Icons.Outlined.Settings,
                         label = strings.settings,
                         trailing = null,
-                        shape = m3SegmentedShape(3, 4),
+                        shape = m3SegmentedShape(4, 5),
                         onClick = onOpenSettings
                     )
                 }
 
-                // BakaSU-style tonal Hero Account Card
-                val initial = (state.activeEmail?.firstOrNull()?.uppercaseChar() ?: 'A').toString()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
                         .background(colors.heroContainer)
-                        .clickable { onOpenAccounts() }
+                        .clickable { onOpenQuota() }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(11.dp)
@@ -439,17 +561,16 @@ fun ClaudeDrawerContent(
                             .background(colors.accent),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = initial,
-                            fontFamily = appFont,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            color = colors.onAccent
+                        Icon(
+                            Icons.Outlined.DonutLarge,
+                            null,
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = state.activeEmail ?: "${strings.profileLabel} ${state.activeProfile}",
+                            text = "${state.activeAgent.displayName} · $containerName",
                             fontFamily = appFont,
                             fontWeight = FontWeight.Medium,
                             fontSize = 13.5.sp,
@@ -458,12 +579,12 @@ fun ClaudeDrawerContent(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${strings.profileLabel} ${state.activeProfile}" +
-                                if (state.tierName.isNotBlank()) " · ${state.tierName}" else "",
+                            text = state.activeEmail ?: if (state.connected) "Droidspaces Linux" else "Disconnected",
                             fontFamily = appFont,
                             fontSize = 11.5.sp,
                             color = colors.onHeroContainer.copy(alpha = 0.78f),
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Icon(

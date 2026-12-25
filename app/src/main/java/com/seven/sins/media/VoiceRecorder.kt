@@ -1,20 +1,21 @@
 package com.seven.sins.media
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import com.seven.sins.engine.AttachmentKind
-import com.seven.sins.engine.AttachmentMeta
-import com.seven.sins.runtime.RuntimePaths
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -30,22 +31,21 @@ data class VoiceRecordState(
     val amplitude: Float = 0f
 )
 
-/**
- * Native 16 kHz mono 16-bit PCM WAV recorder for native ACP audio blocks.
- */
-class VoiceRecorder(private val paths: RuntimePaths) {
+class VoiceRecorder(context: Context) {
     companion object {
         private const val SAMPLE_RATE = 16000
         private const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
         private const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
+        private const val MAX_PCM_BYTES = SAMPLE_RATE * 2 * 180
     }
 
+    private val stagingDir = File(context.cacheDir, "staged_uploads")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(VoiceRecordState())
     val state: StateFlow<VoiceRecordState> = _state.asStateFlow()
 
     @Volatile private var recording = false
-    private var audioRecord: AudioRecord? = null
+    @Volatile private var audioRecord: AudioRecord? = null
     private var pcmBuffer = ByteArrayOutputStream()
     private var recordThread: Thread? = null
     private var timerJob: Job? = null
@@ -75,6 +75,16 @@ class VoiceRecorder(private val paths: RuntimePaths) {
             while (recording) {
                 val n = rec.read(chunk, 0, chunk.size)
                 if (n > 0) {
+                    if (pcmBuffer.size() + n > MAX_PCM_BYTES) {
+                        recording = false
+                        timerJob?.cancel()
+                        timerJob = null
+                        runCatching { rec.stop() }
+                        runCatching { rec.release() }
+                        audioRecord = null
+                        _state.value = VoiceRecordState()
+                        break
+                    }
                     pcmBuffer.write(chunk, 0, n)
                     var peak = 0
                     var i = 0
@@ -84,7 +94,8 @@ class VoiceRecorder(private val paths: RuntimePaths) {
                         if (v > peak) peak = v
                         i += 2
                     }
-                    _state.value = _state.value.copy(amplitude = (peak / 32767f).coerceIn(0f, 1f))
+                    val amp = (peak / 32767f).coerceIn(0f, 1f)
+                    _state.update { if (it.recording) it.copy(amplitude = amp) else it }
                 }
             }
         }.apply { start() }
@@ -94,7 +105,7 @@ class VoiceRecorder(private val paths: RuntimePaths) {
             while (recording) {
                 delay(250L)
                 val sec = ((System.currentTimeMillis() - startedAt) / 1000L).toInt()
-                _state.value = _state.value.copy(elapsedSeconds = sec)
+                _state.update { if (it.recording) it.copy(elapsedSeconds = sec) else it }
             }
         }
         return true
@@ -105,24 +116,25 @@ class VoiceRecorder(private val paths: RuntimePaths) {
         pcmBuffer = ByteArrayOutputStream()
     }
 
-    fun stopAndSave(): AttachmentMeta? {
+    fun close() {
+        cancel()
+        scope.cancel()
+    }
+
+    fun stopAndSave(): StagedLocalFile? {
         stopInternal()
         val pcm = pcmBuffer.toByteArray()
         pcmBuffer = ByteArrayOutputStream()
-        if (pcm.size < 3200) return null // < 0.1s
+        if (pcm.size < 3200) return null
 
-        paths.uploadsDir.mkdirs()
+        stagingDir.mkdirs()
         val id = UUID.randomUUID().toString().take(8)
-        val savedName = "${System.currentTimeMillis()}-$id-voice.wav"
-        val outFile = File(paths.uploadsDir, savedName)
+        val outFile = File(stagingDir, "${System.currentTimeMillis()}-$id-voice.wav")
         writeWav(outFile, pcm, SAMPLE_RATE, 1, 16)
-        return AttachmentMeta(
-            id = id,
-            name = "Pesan Suara.wav",
-            savedName = savedName,
-            path = outFile.absolutePath,
+        return StagedLocalFile(
+            file = outFile,
+            displayName = "Voice Note.wav",
             mimeType = "audio/wav",
-            size = outFile.length(),
             kind = AttachmentKind.AUDIO
         )
     }
@@ -131,19 +143,10 @@ class VoiceRecorder(private val paths: RuntimePaths) {
         recording = false
         timerJob?.cancel()
         timerJob = null
-        try {
-            audioRecord?.stop()
-        } catch (_: Throwable) {
-        }
-        try {
-            recordThread?.join(500)
-        } catch (_: Throwable) {
-        }
+        runCatching { audioRecord?.stop() }
+        runCatching { recordThread?.join(500) }
         recordThread = null
-        try {
-            audioRecord?.release()
-        } catch (_: Throwable) {
-        }
+        runCatching { audioRecord?.release() }
         audioRecord = null
         _state.value = VoiceRecordState()
     }
@@ -157,7 +160,7 @@ class VoiceRecorder(private val paths: RuntimePaths) {
             put("WAVE".toByteArray(Charsets.US_ASCII))
             put("fmt ".toByteArray(Charsets.US_ASCII))
             putInt(16)
-            putShort(1) // PCM
+            putShort(1)
             putShort(channels.toShort())
             putInt(sampleRate)
             putInt(byteRate)

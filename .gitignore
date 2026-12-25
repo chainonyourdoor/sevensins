@@ -1,9 +1,8 @@
 .gradle/
 build/
 app/build/
-app/src/main/jniLibs/
-app/src/main/java/com/seven/sins/nativecore/
-rust/sevensins-core/target/
+app/src/main/assets/daemon/
+daemon/target/
 .idea/
 local.properties
 *.iml

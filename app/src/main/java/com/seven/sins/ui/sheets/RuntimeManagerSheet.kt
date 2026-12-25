@@ -1,44 +1,44 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.seven.sins.ui.sheets
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,78 +51,60 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.seven.sins.nativecore.ToolPackInfo
-import com.seven.sins.runtime.RuntimeInstallState
+import com.seven.sins.engine.ContainerRuntimeState
+import com.seven.sins.engine.DroidspacesStatus
+import com.seven.sins.engine.RuntimeComponentStatus
 import com.seven.sins.ui.theme.JetBrainsMonoFamily
 import com.seven.sins.ui.theme.LocalAppFontFamily
 import com.seven.sins.ui.theme.LocalClaudeColors
 import com.seven.sins.ui.theme.UiStrings
 import com.seven.sins.ui.theme.m3SegmentedShape
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RuntimeManagerBottomSheet(
-    installState: RuntimeInstallState,
+fun ContainerToolsBottomSheet(
+    dsStatus: DroidspacesStatus,
+    runtimeState: ContainerRuntimeState,
+    connected: Boolean,
     strings: UiStrings,
-    formatBytes: (Long) -> String,
     onDismiss: () -> Unit,
-    onInstallCore: () -> Unit,
-    onRemoveCore: () -> Unit,
-    onInstallBase: (Boolean) -> Unit,
-    onRemoveBase: () -> Unit,
-    onInstallPackages: (List<String>) -> Unit,
-    onUpgradePackages: () -> Unit,
-    onCancelTask: () -> Unit
+    onRefreshDroidspaces: () -> Unit,
+    onSelectContainer: (String) -> Unit,
+    onConnectContainer: (String) -> Unit,
+    onStartContainer: (String) -> Unit,
+    onStopContainer: (String) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onInstallComponent: (String) -> Unit,
+    onUpdateAll: () -> Unit,
+    onInstallCustomApt: (List<String>) -> Unit
 ) {
     val colors = LocalClaudeColors.current
     val appFont = LocalAppFontFamily.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var customPkgInput by remember { mutableStateOf("") }
-    var confirmAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var customAptInput by remember { mutableStateOf("") }
 
-    confirmAction?.let { (message, action) ->
-        AlertDialog(
-            onDismissRequest = { confirmAction = null },
-            containerColor = colors.bgSurface,
-            titleContentColor = colors.textPrimary,
-            textContentColor = colors.textSecondary,
-            title = {
-                Text(
-                    text = if (strings.isId) "Konfirmasi" else "Confirm",
-                    fontFamily = appFont,
-                    fontWeight = FontWeight.SemiBold
-                )
-            },
-            text = { Text(text = message, fontFamily = appFont, fontSize = 14.sp) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmAction = null
-                    action()
-                }) {
-                    Text(
-                        text = if (strings.isId) "Lanjut" else "Continue",
-                        color = colors.accent,
-                        fontFamily = appFont,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmAction = null }) {
-                    Text(text = strings.cancel, color = colors.textSecondary, fontFamily = appFont)
-                }
-            }
-        )
+    val agents = remember(runtimeState.components) {
+        runtimeState.components.filter { it.kind == "agent" }
+    }
+    val tools = remember(runtimeState.components) {
+        runtimeState.components.filter { it.kind != "agent" }
+    }
+    val updatableCount = remember(runtimeState.components) {
+        runtimeState.components.count { it.installed && it.updateAvailable }
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = colors.bgPrimary,
+        containerColor = colors.bgSecondary,
         contentColor = colors.textPrimary,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.borderDefault) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = colors.borderDefault, width = 36.dp, height = 4.dp)
+        }
     ) {
         Column(
             modifier = Modifier
@@ -130,412 +112,369 @@ fun RuntimeManagerBottomSheet(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp, vertical = 4.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = if (strings.isId) "Runtime & Paket" else "Runtime & Packages",
-                fontFamily = appFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 24.sp,
-                color = colors.textPrimary
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (strings.isId) "Container, Agent & Tools" else "Container, Agents & Tools",
+                        fontFamily = appFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 20.sp,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "Droidspaces Linux + upstream version tracker",
+                        fontFamily = appFont,
+                        fontSize = 12.5.sp,
+                        color = colors.textSecondary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(colors.bgSurface)
+                        .clickable { onRefreshDroidspaces() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = strings.refresh,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
 
-            if (installState.busy) {
+            if (dsStatus.busy || runtimeState.busy) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
                         .background(colors.heroContainer)
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = installState.statusText.ifBlank {
-                            if (strings.isId) "Mengunduh…" else "Downloading…"
-                        },
-                        fontFamily = appFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 13.5.sp,
-                        color = colors.onHeroContainer
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = colors.onHeroContainer,
+                            strokeWidth = 2.2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (dsStatus.busy) dsStatus.statusMessage.ifBlank { "Working..." }
+                            else runtimeState.statusMessage.ifBlank { "Installing..." },
+                            fontFamily = appFont,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = colors.onHeroContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     LinearProgressIndicator(
-                        progress = { installState.progress.coerceIn(0.03f, 1f) },
+                        progress = {
+                            if (runtimeState.busy && runtimeState.progress > 0f) {
+                                runtimeState.progress.coerceIn(0.05f, 1f)
+                            } else 0.35f
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(3.dp)),
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
                         color = colors.accent,
-                        trackColor = colors.bgElevated
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(colors.bgSurface)
-                                .clickable { onCancelTask() }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Outlined.Close, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
-                            Text(
-                                text = strings.cancel,
-                                fontFamily = appFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.5.sp,
-                                color = colors.textPrimary
-                            )
-                        }
-                    }
-                }
-            } else if (!installState.error.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(colors.bgSurface)
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Outlined.ErrorOutline, null, tint = colors.danger, modifier = Modifier.size(20.dp))
-                    Text(
-                        text = installState.error,
-                        fontFamily = appFont,
-                        fontSize = 12.5.sp,
-                        color = colors.danger,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            } else if (!installState.notice.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(colors.heroContainer)
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Outlined.CheckCircle, null, tint = colors.onHeroContainer, modifier = Modifier.size(19.dp))
-                    Text(
-                        text = installState.notice,
-                        fontFamily = appFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 13.sp,
-                        color = colors.onHeroContainer
+                        trackColor = colors.bgSurface
                     )
                 }
             }
 
-            M3SectionLabel(if (strings.isId) "Core Runtime" else "Core Runtime")
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                CoreRuntimeItemCard(
-                    title = "Antigravity Core",
-                    subtitle = if (strings.isId) "ARM64 glibc + agy.va39 terbaru (wajib untuk Standalone)"
-                    else "Latest ARM64 glibc + agy.va39 (required for Standalone)",
-                    status = if (installState.coreReady) {
-                        val ver = installState.agyVersion.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-                        val sz = if (installState.glibcBytes > 0L) " · ${formatBytes(installState.glibcBytes)}" else ""
-                        (if (strings.isId) "Terinstall$ver$sz" else "Installed$ver$sz")
-                    } else {
-                        if (strings.isId) "Belum terinstall" else "Not installed"
-                    },
-                    ready = installState.coreReady,
-                    busy = installState.busy,
-                    shape = m3SegmentedShape(0, 2),
-                    primaryLabel = if (installState.coreReady) {
-                        if (strings.isId) "Update" else "Update"
-                    } else {
-                        if (strings.isId) "Download" else "Download"
-                    },
-                    secondaryLabel = if (installState.coreReady) {
-                        if (strings.isId) "Hapus" else "Remove"
-                    } else null,
-                    onPrimary = onInstallCore,
-                    onSecondary = {
-                        confirmAction = (if (strings.isId) {
-                            "Hapus Antigravity Core? Akun dan riwayat chat tetap aman."
-                        } else {
-                            "Remove Antigravity Core? Accounts and chat history are kept."
-                        }) to onRemoveCore
-                    }
-                )
-
-                CoreRuntimeItemCard(
-                    title = "Linux Base (Termux + Python + pkg)",
-                    subtitle = if (strings.isId) "Bootstrap Bionic, bash, coreutils, Python, dan launcher pkg"
-                    else "Bionic bootstrap, bash, coreutils, Python, and pkg launcher",
-                    status = when {
-                        installState.envReady -> {
-                            val sz = if (installState.usrBytes > 0L) " · ${formatBytes(installState.usrBytes)}" else ""
-                            if (strings.isId) "Terinstall · ${installState.installedPackages.size} paket$sz"
-                            else "Installed · ${installState.installedPackages.size} packages$sz"
-                        }
-                        installState.bootstrapReady -> if (strings.isId) "Belum selesai (Python tertunda)" else "Incomplete (Python pending)"
-                        else -> if (strings.isId) "Belum terinstall" else "Not installed"
-                    },
-                    ready = installState.envReady,
-                    busy = installState.busy,
-                    shape = m3SegmentedShape(1, 2),
-                    primaryLabel = when {
-                        installState.envReady -> if (strings.isId) "Reinstall" else "Reinstall"
-                        installState.bootstrapReady -> if (strings.isId) "Lanjutkan" else "Resume"
-                        else -> if (strings.isId) "Download" else "Download"
-                    },
-                    secondaryLabel = if (installState.envReady || installState.bootstrapReady) {
-                        if (strings.isId) "Hapus" else "Remove"
-                    } else null,
-                    onPrimary = {
-                        if (installState.envReady) {
-                            confirmAction = (if (strings.isId) {
-                                "Reinstall Linux Base? Paket tambahan di dalamnya akan direset."
-                            } else {
-                                "Reinstall Linux Base? Extra installed packages will be reset."
-                            }) to { onInstallBase(true) }
-                        } else {
-                            onInstallBase(false)
-                        }
-                    },
-                    onSecondary = {
-                        confirmAction = (if (strings.isId) {
-                            "Hapus Linux Base dan semua paketnya? Workspace tetap aman."
-                        } else {
-                            "Remove Linux Base and installed packages? Workspace files are kept."
-                        }) to onRemoveBase
-                    }
-                )
-            }
-
-            M3SectionLabel(if (strings.isId) "Tool Packs" else "Tool Packs")
-
-            if (!installState.envReady) {
+            if (!dsStatus.error.isNullOrBlank()) {
                 Text(
-                    text = if (strings.isId) "Install Linux Base dulu untuk memasang tool packs."
-                    else "Download Linux Base first to install tool packs.",
+                    text = dsStatus.error,
                     fontFamily = appFont,
                     fontSize = 12.5.sp,
-                    color = colors.textSecondary
+                    color = colors.danger,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.danger.copy(alpha = 0.12f))
+                        .padding(12.dp)
                 )
             }
 
-            val packs = installState.toolPacks
-            val allMissing = remember(packs, installState.installedPackages) {
-                packs.flatMap { p -> p.packages.filter { it !in installState.installedPackages } }.distinct()
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                packs.forEachIndexed { idx, pack ->
-                    val missing = pack.packages.filter { it !in installState.installedPackages }
-                    ToolPackCard(
-                        pack = pack,
-                        missingCount = missing.size,
-                        baseReady = installState.envReady,
-                        busy = installState.busy,
-                        strings = strings,
-                        shape = m3SegmentedShape(idx, packs.size),
-                        onInstall = { onInstallPackages(missing) }
-                    )
-                }
-            }
-
-            if (installState.envReady && allMissing.isNotEmpty() && !installState.busy) {
-                Button(
-                    onClick = { onInstallPackages(allMissing) },
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accent,
-                        contentColor = colors.onAccent
-                    ),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Download, null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (strings.isId) "Install Semua Tool Packs (${allMissing.size})"
-                        else "Install All Tool Packs (${allMissing.size})",
-                        fontFamily = appFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp
-                    )
-                }
-            }
-
-            M3SectionLabel("Packages (pkg)")
+            M3SectionLabel("Droidspaces Container")
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(colors.bgSurface)
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = if (strings.isId) "Install paket Termux bebas (pisahkan dengan spasi) atau upgrade semua paket terinstall."
-                    else "Install any Termux package (space separated) or upgrade all installed packages.",
-                    fontFamily = appFont,
-                    fontSize = 12.sp,
-                    color = colors.textSecondary
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.bgElevated)
-                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                val activeContainer = dsStatus.containers.find { it.name == dsStatus.selectedContainer }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (customPkgInput.isEmpty()) {
-                        Text(
-                            text = "clang cmake tmux",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 13.sp,
-                            color = colors.textTertiary
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(if (connected) colors.accentSurface else colors.bgElevated),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.Dns,
+                            null,
+                            tint = if (connected) colors.accent else colors.textSecondary,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
-                    BasicTextField(
-                        value = customPkgInput,
-                        onValueChange = { customPkgInput = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 13.sp,
-                            color = colors.textPrimary
-                        ),
-                        cursorBrush = SolidColor(colors.accent),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = activeContainer?.name ?: dsStatus.selectedContainer.ifBlank { "None" },
+                                fontFamily = appFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.5.sp,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = when {
+                                    connected -> "DAEMON LIVE"
+                                    activeContainer?.running == true -> "RUNNING"
+                                    else -> "STOPPED"
+                                },
+                                fontFamily = appFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                color = if (connected) colors.onAccent else colors.textSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (connected) colors.accent else colors.bgElevated)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                        val meta = buildString {
+                            if (runtimeState.osPretty.isNotBlank()) append(runtimeState.osPretty)
+                            else if (activeContainer != null) append(activeContainer.os)
+                            if (runtimeState.daemonVersion.isNotBlank()) append(" · sevensinsd v${runtimeState.daemonVersion}")
+                            if (runtimeState.storageMounted || activeContainer?.androidStorage == true) append(" · /sdcard")
+                        }
+                        if (meta.isNotBlank()) {
+                            Text(
+                                text = meta,
+                                fontFamily = appFont,
+                                fontSize = 12.sp,
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
-                if (!installState.busy) {
+
+                if (dsStatus.containers.isNotEmpty()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        TonalPillButton(
-                            icon = Icons.Outlined.Download,
-                            label = if (strings.isId) "Install" else "Install",
-                            containerColor = if (installState.envReady) colors.accent else colors.bgElevated,
-                            contentColor = if (installState.envReady) colors.onAccent else colors.textSecondary,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            val names = customPkgInput.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-                            if (installState.envReady && names.isNotEmpty()) {
-                                customPkgInput = ""
-                                onInstallPackages(names)
+                        dsStatus.containers.forEach { c ->
+                            val selected = c.name == dsStatus.selectedContainer
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) colors.accent else colors.bgElevated)
+                                    .clickable(enabled = !dsStatus.busy) { onSelectContainer(c.name) }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = c.name,
+                                    fontFamily = appFont,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.5.sp,
+                                    color = if (selected) colors.onAccent else colors.textPrimary
+                                )
+                                Text(
+                                    text = if (c.running) "●" else "○",
+                                    fontSize = 10.sp,
+                                    color = if (selected) colors.onAccent
+                                    else if (c.running) colors.success else colors.textTertiary
+                                )
                             }
                         }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val targetName = dsStatus.selectedContainer.ifBlank { "7sins" }
+                    TonalPillButton(
+                        icon = Icons.Outlined.CloudDownload,
+                        label = if (connected) "Sync Daemon" else "Deploy & Connect",
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (!dsStatus.busy) onConnectContainer(targetName)
+                    }
+                    if (activeContainer?.running == true) {
                         TonalPillButton(
-                            icon = Icons.Outlined.Refresh,
-                            label = if (strings.isId) "Upgrade Semua" else "Upgrade All",
+                            icon = Icons.Outlined.Stop,
+                            label = "Stop",
                             containerColor = colors.bgElevated,
-                            contentColor = colors.textPrimary,
-                            modifier = Modifier.weight(1f)
+                            contentColor = colors.textPrimary
                         ) {
-                            if (installState.envReady) onUpgradePackages()
+                            if (!dsStatus.busy) onStopContainer(targetName)
+                        }
+                    } else {
+                        TonalPillButton(
+                            icon = Icons.Outlined.PlayArrow,
+                            label = "Start",
+                            containerColor = colors.bgElevated,
+                            contentColor = colors.textPrimary
+                        ) {
+                            if (!dsStatus.busy) onStartContainer(targetName)
                         }
                     }
                 }
             }
 
-            Text(
-                text = if (strings.isId) {
-                    "Runtime dan paket disimpan di data aplikasi (app_glibc00 & app_u) dan tetap aman saat update APK selama ditandatangani dengan keystore yang sama."
-                } else {
-                    "Runtime and packages are stored in app data (app_glibc00 & app_u) and persist across APK updates signed with the same keystore."
-                },
-                fontFamily = appFont,
-                fontSize = 11.5.sp,
-                color = colors.textTertiary
-            )
-        }
-    }
-}
-
-@Composable
-private fun CoreRuntimeItemCard(
-    title: String,
-    subtitle: String,
-    status: String,
-    ready: Boolean,
-    busy: Boolean,
-    shape: RoundedCornerShape,
-    primaryLabel: String,
-    secondaryLabel: String?,
-    onPrimary: () -> Unit,
-    onSecondary: () -> Unit
-) {
-    val colors = LocalClaudeColors.current
-    val appFont = LocalAppFontFamily.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(colors.bgSurface)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = if (ready) Icons.Outlined.CheckCircle else Icons.Outlined.Terminal,
-                contentDescription = null,
-                tint = if (ready) colors.accent else colors.textSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontFamily = appFont,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.5.sp,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = subtitle,
-                    fontFamily = appFont,
-                    fontSize = 12.sp,
-                    color = colors.textSecondary
-                )
-            }
-        }
-        Text(
-            text = status,
-            fontFamily = appFont,
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.sp,
-            color = if (ready) colors.accent else colors.warning
-        )
-        if (!busy) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TonalPillButton(
-                    icon = if (ready) Icons.Outlined.Refresh else Icons.Outlined.Download,
-                    label = primaryLabel,
-                    containerColor = if (!ready) colors.accent else colors.bgElevated,
-                    contentColor = if (!ready) colors.onAccent else colors.textPrimary,
-                    modifier = Modifier.weight(1f),
-                    onClick = onPrimary
-                )
-                if (secondaryLabel != null) {
+            if (connected) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     TonalPillButton(
-                        icon = Icons.Outlined.DeleteOutline,
-                        label = secondaryLabel,
-                        containerColor = colors.bgElevated,
-                        contentColor = colors.danger,
-                        modifier = Modifier.weight(1f),
-                        onClick = onSecondary
-                    )
+                        icon = Icons.Outlined.Refresh,
+                        label = if (runtimeState.checkingUpdates) {
+                            if (strings.isId) "Mengecek..." else "Checking..."
+                        } else {
+                            if (strings.isId) "Cek Update Upstream" else "Check Upstream Updates"
+                        },
+                        containerColor = colors.bgSurface,
+                        contentColor = colors.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (!runtimeState.checkingUpdates && !runtimeState.busy) onCheckUpdates()
+                    }
+                    if (updatableCount > 0) {
+                        TonalPillButton(
+                            icon = Icons.Outlined.SystemUpdateAlt,
+                            label = "Update ($updatableCount)",
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent
+                        ) {
+                            if (!runtimeState.busy) onUpdateAll()
+                        }
+                    }
+                }
+
+                M3SectionLabel("AI Agents (ACP)")
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    agents.forEachIndexed { idx, comp ->
+                        ComponentVersionRow(
+                            comp = comp,
+                            shape = m3SegmentedShape(idx, agents.size),
+                            busy = runtimeState.busy,
+                            isAgent = true,
+                            strings = strings,
+                            onAction = { onInstallComponent(comp.id) }
+                        )
+                    }
+                }
+
+                M3SectionLabel("Dev Tools & Packages")
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    tools.forEachIndexed { idx, comp ->
+                        ComponentVersionRow(
+                            comp = comp,
+                            shape = m3SegmentedShape(idx, tools.size),
+                            busy = runtimeState.busy,
+                            isAgent = false,
+                            strings = strings,
+                            onAction = { onInstallComponent(comp.id) }
+                        )
+                    }
+                }
+
+                M3SectionLabel(if (strings.isId) "Paket Ubuntu Tambahan (apt)" else "Extra Ubuntu Packages (apt)")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(colors.bgSurface)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.bgElevated)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Outlined.Terminal, null, tint = colors.textTertiary, modifier = Modifier.size(17.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (customAptInput.isEmpty()) {
+                                Text(
+                                    text = "clang cmake htop sqlite3",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 12.5.sp,
+                                    color = colors.textTertiary
+                                )
+                            }
+                            BasicTextField(
+                                value = customAptInput,
+                                onValueChange = { customAptInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 13.sp,
+                                    color = colors.textPrimary
+                                ),
+                                cursorBrush = SolidColor(colors.accent),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    TonalPillButton(
+                        icon = Icons.Outlined.Download,
+                        label = "Install via apt",
+                        containerColor = if (customAptInput.isNotBlank() && !runtimeState.busy) colors.accent else colors.bgElevated,
+                        contentColor = if (customAptInput.isNotBlank() && !runtimeState.busy) colors.onAccent else colors.textSecondary,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val pkgs = customAptInput.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+                        if (pkgs.isNotEmpty() && !runtimeState.busy) {
+                            customAptInput = ""
+                            onInstallCustomApt(pkgs)
+                        }
+                    }
                 }
             }
         }
@@ -543,64 +482,127 @@ private fun CoreRuntimeItemCard(
 }
 
 @Composable
-private fun ToolPackCard(
-    pack: ToolPackInfo,
-    missingCount: Int,
-    baseReady: Boolean,
-    busy: Boolean,
-    strings: UiStrings,
+private fun ComponentVersionRow(
+    comp: RuntimeComponentStatus,
     shape: RoundedCornerShape,
-    onInstall: () -> Unit
+    busy: Boolean,
+    isAgent: Boolean,
+    strings: UiStrings,
+    onAction: () -> Unit
 ) {
     val colors = LocalClaudeColors.current
     val appFont = LocalAppFontFamily.current
-    val total = pack.packages.size
-    val have = total - missingCount
-    val done = missingCount == 0
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(colors.bgSurface)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(if (comp.installed) colors.accentSurface else colors.bgElevated),
+            contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = pack.title,
-                fontFamily = appFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                color = colors.textPrimary,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = if (done) (if (strings.isId) "Terinstall" else "Installed") else "$have/$total",
-                fontFamily = appFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
-                color = if (done) colors.accent else colors.textSecondary
+            Icon(
+                imageVector = if (isAgent) Icons.Outlined.SmartToy else Icons.Outlined.Build,
+                contentDescription = null,
+                tint = if (comp.installed) colors.accent else colors.textTertiary,
+                modifier = Modifier.size(18.dp)
             )
         }
-        Text(
-            text = pack.description,
-            fontFamily = JetBrainsMonoFamily,
-            fontSize = 11.5.sp,
-            color = colors.textSecondary
-        )
-        if (baseReady && !done && !busy) {
-            TonalPillButton(
-                icon = Icons.Outlined.Download,
-                label = if (strings.isId) "Install ($missingCount)" else "Install ($missingCount)",
-                containerColor = colors.bgElevated,
-                contentColor = colors.textPrimary,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onInstall
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = comp.name,
+                    fontFamily = appFont,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.5.sp,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (comp.installed && !comp.updateAvailable && !comp.latestVersion.isNullOrBlank()) {
+                    Icon(
+                        Icons.Outlined.CheckCircle,
+                        contentDescription = "Latest",
+                        tint = colors.success,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+            Text(
+                text = comp.description,
+                fontFamily = appFont,
+                fontSize = 11.5.sp,
+                color = colors.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
+            val versionLine = when {
+                !comp.installed && !comp.latestVersion.isNullOrBlank() ->
+                    "Not installed · latest ${comp.latestVersion}"
+                !comp.installed ->
+                    if (strings.isId) "Belum terpasang" else "Not installed"
+                comp.updateAvailable && !comp.latestVersion.isNullOrBlank() ->
+                    "${comp.installedVersion ?: "installed"} → ${comp.latestVersion}"
+                !comp.latestVersion.isNullOrBlank() ->
+                    "${comp.installedVersion ?: "installed"} · Latest"
+                else ->
+                    comp.installedVersion ?: "installed"
+            }
+            Text(
+                text = versionLine,
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                color = when {
+                    comp.updateAvailable -> colors.warning
+                    comp.installed -> colors.accent
+                    else -> colors.textTertiary
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        val btnLabel = when {
+            !comp.installed -> "Install"
+            comp.updateAvailable -> "Update"
+            else -> if (strings.isId) "Ulang" else "Reinstall"
+        }
+        val primaryBtn = !comp.installed || comp.updateAvailable
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (primaryBtn) colors.accent else colors.bgElevated)
+                .clickable(enabled = !busy) { onAction() }
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (comp.installed && !comp.updateAvailable) {
+                    Icon(Icons.Rounded.Check, null, tint = colors.textSecondary, modifier = Modifier.size(13.dp))
+                }
+                Text(
+                    text = btnLabel,
+                    fontFamily = appFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    color = if (primaryBtn) colors.onAccent else colors.textSecondary
+                )
+            }
         }
     }
 }

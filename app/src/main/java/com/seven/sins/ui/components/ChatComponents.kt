@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -658,10 +656,12 @@ fun PermissionApprovalCard(
     onResolve: (optionId: String, enableAutoApprove: Boolean) -> Unit
 ) {
     val colors = LocalClaudeColors.current
-    val allowOpt = request.options.firstOrNull { it.kind == "allow_once" || it.optionId == "allow" }
+    val allowOpt = request.options.firstOrNull { it.kind.startsWith("allow") || it.optionId.contains("allow") }
         ?: request.options.firstOrNull()
-    val denyOpt = request.options.firstOrNull { it.kind == "reject_once" || it.optionId == "deny" }
-        ?: request.options.lastOrNull()
+    val denyOpt = request.options.firstOrNull {
+        (it.kind.startsWith("reject") || it.optionId.contains("deny") || it.optionId.contains("reject")) &&
+            it.optionId != allowOpt?.optionId
+    } ?: request.options.lastOrNull()?.takeIf { it.optionId != allowOpt?.optionId }
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -733,7 +733,7 @@ fun PermissionApprovalCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.height(36.dp)
                     ) {
-                        Text(strings.deny, fontSize = 13.sp, color = colors.textSecondary)
+                        Text(strings.deny, fontSize = 13.sp, color = colors.textSecondary, maxLines = 1, softWrap = false)
                     }
                 }
                 if (allowOpt != null) {
@@ -743,7 +743,7 @@ fun PermissionApprovalCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.height(36.dp)
                     ) {
-                        Text(strings.alwaysAllow, fontSize = 13.sp, color = colors.textPrimary)
+                        Text(strings.alwaysAllow, fontSize = 13.sp, color = colors.textPrimary, maxLines = 1, softWrap = false)
                     }
                     Spacer(Modifier.weight(1f))
                     Button(
@@ -756,7 +756,7 @@ fun PermissionApprovalCard(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                         modifier = Modifier.height(36.dp)
                     ) {
-                        Text(strings.allow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(strings.allow, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                     }
                 }
             }

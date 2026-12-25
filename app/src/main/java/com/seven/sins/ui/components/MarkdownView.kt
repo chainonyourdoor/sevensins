@@ -1,7 +1,6 @@
 package com.seven.sins.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -64,6 +62,12 @@ private sealed class MdBlock {
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock()
     data object Divider : MdBlock()
 }
+
+private val HR_REGEX = Regex("""^([-*_])\1{2,}$""")
+private val HEADING_REGEX = Regex("""^(#{1,6})\s+(.+)$""")
+private val TABLE_SEP_REGEX = Regex("""^\|?[\s:|-]+\|[\s:|-]*$""")
+private val BULLET_REGEX = Regex("""^(\s*)[-*+]\s+(.+)$""")
+private val NUMBERED_REGEX = Regex("""^\s*(\d+\.)\s+(.+)$""")
 
 private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
     val lines = raw.replace("\r\n", "\n").split("\n")
@@ -104,7 +108,7 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
         }
 
         // Horizontal rule
-        if (trimmed.matches(Regex("""^([-*_])\1{2,}$"""))) {
+        if (trimmed.matches(HR_REGEX)) {
             flushPara()
             out.add(MdBlock.Divider)
             i++
@@ -112,10 +116,10 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
         }
 
         // Headings
-        val hMatch = Regex("""^(#{1,4})\s+(.+)$""").find(trimmed)
+        val hMatch = HEADING_REGEX.find(trimmed)
         if (hMatch != null) {
             flushPara()
-            out.add(MdBlock.Heading(hMatch.groupValues[1].length, hMatch.groupValues[2].trim()))
+            out.add(MdBlock.Heading(hMatch.groupValues[1].length.coerceAtMost(4), hMatch.groupValues[2].trim()))
             i++
             continue
         }
@@ -136,7 +140,7 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
 
         // Markdown table
         if (trimmed.contains('|') && i + 1 < lines.size &&
-            lines[i + 1].trim().matches(Regex("""^\|?[\s:|-]+\|[\s:|-]*$"""))
+            lines[i + 1].trim().matches(TABLE_SEP_REGEX)
         ) {
             flushPara()
             val headers = splitTableRow(trimmed)
@@ -151,7 +155,7 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
         }
 
         // Bullet item
-        val bMatch = Regex("""^(\s*)[-*+]\s+(.+)$""").find(line)
+        val bMatch = BULLET_REGEX.find(line)
         if (bMatch != null) {
             flushPara()
             val indent = (bMatch.groupValues[1].length / 2).coerceAtMost(3)
@@ -161,7 +165,7 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
         }
 
         // Numbered list item
-        val nMatch = Regex("""^\s*(\d+\.)\s+(.+)$""").find(line)
+        val nMatch = NUMBERED_REGEX.find(line)
         if (nMatch != null) {
             flushPara()
             out.add(MdBlock.NumberedItem(nMatch.groupValues[1], nMatch.groupValues[2]))
@@ -430,6 +434,7 @@ fun MarkdownView(
     }
 }
 
+@Suppress("DEPRECATION")
 @Composable
 private fun ClaudeCodeBlockCard(language: String, code: String) {
     val colors = LocalClaudeColors.current
@@ -495,8 +500,9 @@ private fun ClaudeCodeBlockCard(language: String, code: String) {
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
+            val highlighted = remember(code, colors) { highlightCodeSimple(code, colors) }
             Text(
-                text = highlightCodeSimple(code, colors),
+                text = highlighted,
                 fontFamily = JetBrainsMonoFamily,
                 fontSize = 13.sp,
                 lineHeight = 19.5.sp,

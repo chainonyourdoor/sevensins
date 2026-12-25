@@ -1,5 +1,105 @@
 package com.seven.sins.engine
 
+enum class AgentKind(val wireName: String, val displayName: String) {
+    HERMES("hermes", "Hermes"),
+    OPENCODE("opencode", "OpenCode"),
+    AGY("agy", "Antigravity");
+
+    companion object {
+        fun fromWire(raw: String?): AgentKind = when (raw?.trim()?.lowercase()) {
+            "opencode" -> OPENCODE
+            "agy", "antigravity" -> AGY
+            else -> HERMES
+        }
+    }
+}
+
+enum class ProviderApiMode(val wireName: String, val label: String) {
+    OPENAI_COMPATIBLE("openai_compatible", "OpenAI-Compatible"),
+    ANTHROPIC_COMPATIBLE("anthropic_compatible", "Anthropic-Compatible");
+
+    companion object {
+        fun fromWire(raw: String?): ProviderApiMode = when (raw?.trim()?.lowercase()) {
+            "anthropic_compatible", "anthropic_messages" -> ANTHROPIC_COMPATIBLE
+            else -> OPENAI_COMPATIBLE
+        }
+    }
+}
+
+data class CustomProvider(
+    val id: String = "",
+    val name: String = "",
+    val apiMode: ProviderApiMode = ProviderApiMode.OPENAI_COMPATIBLE,
+    val baseUrl: String = "",
+    val hasApiKey: Boolean = false,
+    val apiKeyPreview: String = "",
+    val models: List<String> = emptyList(),
+    val defaultModel: String = "",
+    val enabled: Boolean = true,
+    val active: Boolean = false
+)
+
+data class ProviderTestResult(
+    val ok: Boolean,
+    val statusCode: Int,
+    val latencyMs: Long,
+    val discoveredModels: List<String> = emptyList(),
+    val message: String = ""
+)
+
+data class RuntimeComponentStatus(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val description: String,
+    val installed: Boolean,
+    val installedVersion: String? = null,
+    val latestVersion: String? = null,
+    val updateAvailable: Boolean = false,
+    val source: String = ""
+)
+
+data class ContainerRuntimeState(
+    val daemonVersion: String = "",
+    val osPretty: String = "",
+    val kernel: String = "",
+    val arch: String = "aarch64",
+    val storageMounted: Boolean = false,
+    val checkedAt: Long? = null,
+    val busy: Boolean = false,
+    val checkingUpdates: Boolean = false,
+    val activeTask: String? = null,
+    val progress: Float = 0f,
+    val statusMessage: String = "",
+    val components: List<RuntimeComponentStatus> = emptyList()
+)
+
+data class DroidspacesContainer(
+    val name: String,
+    val hostname: String = "",
+    val os: String = "",
+    val running: Boolean = false,
+    val pid: Int = 0,
+    val netMode: String = "nat",
+    val natIp: String = "",
+    val portForwards: String = "",
+    val androidStorage: Boolean = false,
+    val ramUsedKb: Long = 0L,
+    val uptime: String = ""
+)
+
+data class DroidspacesStatus(
+    val rootAvailable: Boolean = false,
+    val binaryInstalled: Boolean = false,
+    val selectedContainer: String = "",
+    val containers: List<DroidspacesContainer> = emptyList(),
+    val daemonReady: Boolean = false,
+    val daemonUrl: String = "http://127.0.0.1:8787",
+    val busy: Boolean = false,
+    val statusMessage: String = "",
+    val error: String? = null
+)
+
 enum class AttachmentKind { IMAGE, VIDEO, AUDIO, PDF, FILE }
 
 data class AttachmentMeta(
@@ -72,7 +172,6 @@ data class PermissionOption(
 
 data class PermissionRequest(
     val rpcId: String,
-    val rpcIdIsNumeric: Boolean,
     val sessionId: String,
     val toolTitle: String,
     val toolName: String,
@@ -119,38 +218,37 @@ data class AccountProfile(
     val active: Boolean
 )
 
+data class MemoryItem(
+    val id: String,
+    val text: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class MemoryState(
+    val enabled: Boolean = true,
+    val items: List<MemoryItem> = emptyList()
+)
+
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
 enum class AppLang { AUTO, ID, EN }
-enum class FontChoice { SYSTEM, ANTHROPIC_SANS, ANTHROPIC_SERIF }
+enum class FontChoice { SYSTEM, SANS, SERIF }
 enum class ColorPalette { PERIWINKLE, SAGE, SAND, MAUVE, NEUTRAL }
-enum class EngineMode { STANDALONE, LOCAL_BRIDGE }
 
 data class UserPrefs(
-    val model: String? = null,
-    val thoughtLevel: String? = null,
-    val mode: String? = null,
-    val autoApprove: Boolean = false,
-    val activeProfile: String = "1",
-    val tokenOwner: String = "1",
-    val profileEmails: Map<String, String> = emptyMap(),
     val themeMode: ThemeMode = ThemeMode.DARK,
     val dynamicColor: Boolean = false,
     val colorPalette: ColorPalette = ColorPalette.PERIWINKLE,
     val language: AppLang = AppLang.AUTO,
     val fontChoice: FontChoice = FontChoice.SYSTEM,
-    val lastCwd: String? = null,
-    val engineMode: EngineMode = EngineMode.STANDALONE,
-    val localServerUrl: String = "http://127.0.0.1:8787"
+    val selectedContainer: String = "7sins",
+    val daemonUrlOverride: String = ""
 )
 
 data class OAuthState(
     val active: Boolean = false,
     val profileId: String = "1",
-    val loginId: String? = null,
-    val isBridgeMode: Boolean = false,
     val authUrl: String? = null,
     val statusMessage: String = "",
-    val awaitingManualCode: Boolean = true,
     val verifying: Boolean = false,
     val error: String? = null
 )
@@ -173,13 +271,17 @@ data class FilePreviewData(
 )
 
 data class EngineUiState(
+    val connected: Boolean = false,
+    val daemonUrl: String = "http://127.0.0.1:8787",
+    val activeAgent: AgentKind = AgentKind.HERMES,
+    val agentInstalled: Boolean = false,
+    val installedAgents: List<AgentKind> = emptyList(),
     val ready: Boolean = false,
     val busy: Boolean = false,
     val starting: Boolean = false,
     val needsLogin: Boolean = false,
-    val agentName: String = "sevensins",
+    val agentName: String = "Hermes",
     val agentVersion: String = "",
-    val tierName: String = "",
     val activeProfile: String = "1",
     val activeEmail: String? = null,
     val profiles: List<AccountProfile> = emptyList(),
@@ -194,8 +296,5 @@ data class EngineUiState(
     val contextUsage: ContextUsage? = null,
     val autoApprove: Boolean = false,
     val pendingPermissions: List<PermissionRequest> = emptyList(),
-    val lastError: String? = null,
-    val engineMode: EngineMode = EngineMode.STANDALONE,
-    val bridgeConnected: Boolean = false,
-    val bridgeUrl: String = "http://127.0.0.1:8787"
+    val lastError: String? = null
 )

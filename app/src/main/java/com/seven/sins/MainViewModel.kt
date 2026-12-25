@@ -1,32 +1,36 @@
 package com.seven.sins
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.seven.sins.engine.AcpEngine
-import com.seven.sins.engine.AccountVaultManager
+import com.seven.sins.engine.AgentKind
 import com.seven.sins.engine.AppLang
 import com.seven.sins.engine.AttachmentMeta
 import com.seven.sins.engine.ColorPalette
+import com.seven.sins.engine.ContainerRuntimeState
+import com.seven.sins.engine.CustomProvider
+import com.seven.sins.engine.DaemonClient
 import com.seven.sins.engine.DirEntry
-import com.seven.sins.engine.EngineMode
+import com.seven.sins.engine.DroidspacesController
+import com.seven.sins.engine.DroidspacesStatus
 import com.seven.sins.engine.EngineUiState
 import com.seven.sins.engine.FilePreviewData
 import com.seven.sins.engine.FontChoice
-import com.seven.sins.engine.KnowledgeManager
-import com.seven.sins.engine.LocalBridgeClient
-import com.seven.sins.engine.MemoryManager
-import com.seven.sins.engine.OAuthLoginRunner
+import com.seven.sins.engine.MemoryState
 import com.seven.sins.engine.OAuthState
 import com.seven.sins.engine.PrefsStore
+import com.seven.sins.engine.ProviderApiMode
+import com.seven.sins.engine.ProviderTestResult
 import com.seven.sins.engine.QuotaState
 import com.seven.sins.engine.SessionSummary
 import com.seven.sins.engine.ThemeMode
+import com.seven.sins.engine.UserPrefs
 import com.seven.sins.media.AttachmentManager
+import com.seven.sins.media.VoiceRecordState
 import com.seven.sins.media.VoiceRecorder
-import com.seven.sins.runtime.RuntimeInstaller
-import com.seven.sins.runtime.RuntimePaths
 import com.seven.sins.ui.theme.UiStrings
 import com.seven.sins.ui.theme.resolveStrings
 import kotlinx.coroutines.Dispatchers
@@ -34,329 +38,221 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-    val paths = RuntimePaths(application)
-    val installer = RuntimeInstaller(application, paths)
-    val prefsStore = PrefsStore(paths)
-    val vaultManager = AccountVaultManager(paths, prefsStore, installer.core)
-    val memoryManager = MemoryManager(paths)
-    val knowledgeManager = KnowledgeManager(application, paths, memoryManager)
-    val engine = AcpEngine(application, paths, prefsStore, vaultManager)
-    val bridge = LocalBridgeClient(application)
-    val oauthRunner = OAuthLoginRunner(application, paths)
-    val attachmentManager = AttachmentManager(application, paths)
-    val voiceRecorder = VoiceRecorder(paths)
+    private val appContext = application.applicationContext
+    private val prefsStore = PrefsStore(appContext)
+    val droidspaces = DroidspacesController(appContext)
+    val daemon = DaemonClient(appContext)
+    val attachmentManager = AttachmentManager(appContext)
+    val voiceRecorder = VoiceRecorder(appContext)
 
-    val uiState: StateFlow<EngineUiState> = combine(
-        engine.prefs,
-        engine.uiState,
-        bridge.uiState
-    ) { prefs, standalone, remote ->
-        if (prefs.engineMode == EngineMode.LOCAL_BRIDGE) remote else standalone
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, engine.uiState.value)
+    private val _prefs = MutableStateFlow(UserPrefs())
+    val prefs: StateFlow<UserPrefs> = _prefs.asStateFlow()
 
-    val quotaState: StateFlow<QuotaState> = combine(
-        engine.prefs,
-        engine.quotaState,
-        bridge.quotaState
-    ) { prefs, standalone, remote ->
-        if (prefs.engineMode == EngineMode.LOCAL_BRIDGE) remote else standalone
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, engine.quotaState.value)
-
-    val oauthState: StateFlow<OAuthState> = combine(
-        engine.prefs,
-        oauthRunner.state,
-        bridge.oauthState
-    ) { prefs, standalone, remote ->
-        if (prefs.engineMode == EngineMode.LOCAL_BRIDGE) remote else standalone
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, oauthRunner.state.value)
+    val uiState: StateFlow<EngineUiState> = daemon.uiState
+    val droidspacesStatus: StateFlow<DroidspacesStatus> = droidspaces.status
+    val runtimeState: StateFlow<ContainerRuntimeState> = daemon.runtimeState
+    val providers: StateFlow<List<CustomProvider>> = daemon.providers
+    val memoryState: StateFlow<MemoryState> = daemon.memories
+    val quotaState: StateFlow<QuotaState> = daemon.quota
+    val oauthState: StateFlow<OAuthState> = daemon.oauth
+    val uploadsBytes: StateFlow<Long> = daemon.uploadsBytes
+    val voiceState: StateFlow<VoiceRecordState> = voiceRecorder.state
 
     private val _pendingAttachments = MutableStateFlow<List<AttachmentMeta>>(emptyList())
     val pendingAttachments: StateFlow<List<AttachmentMeta>> = _pendingAttachments.asStateFlow()
 
-    private val _uploadsBytes = MutableStateFlow(attachmentManager.uploadsSizeBytes())
-    val uploadsBytes: StateFlow<Long> = _uploadsBytes.asStateFlow()
+    private val _sessionLoading = MutableStateFlow(false)
+    val sessionLoading: StateFlow<Boolean> = _sessionLoading.asStateFlow()
 
-    private val _toast = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val toast: SharedFlow<String> = _toast.asSharedFlow()
+    private val _refreshVeilVisible = MutableStateFlow(false)
+    val refreshVeilVisible: StateFlow<Boolean> = _refreshVeilVisible.asStateFlow()
 
     private val _inAppLoginProfile = MutableStateFlow<String?>(null)
     val inAppLoginProfile: StateFlow<String?> = _inAppLoginProfile.asStateFlow()
 
-    // Pure AGY Local style solid canvas refresh veil
-    private val _refreshVeilVisible = MutableStateFlow(false)
-    val refreshVeilVisible: StateFlow<Boolean> = _refreshVeilVisible.asStateFlow()
+    private val _toast = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val toast: SharedFlow<String> = _toast.asSharedFlow()
 
-    private val _sessionLoading = MutableStateFlow(false)
-    val sessionLoading: StateFlow<Boolean> = _sessionLoading.asStateFlow()
+    private val veilMutex = Mutex()
 
-    private fun s(): UiStrings = resolveStrings(engine.prefs.value.language)
-    private fun isBridgeMode(): Boolean = engine.prefs.value.engineMode == EngineMode.LOCAL_BRIDGE
+    private fun s(): UiStrings = resolveStrings(_prefs.value.language)
+    private fun showToast(msg: String) {
+        if (msg.isNotBlank()) _toast.tryEmit(msg)
+    }
+
+    private suspend fun withRefreshVeil(block: suspend () -> Unit) {
+        veilMutex.withLock {
+            _refreshVeilVisible.value = true
+            try {
+                delay(70L)
+                block()
+                delay(120L)
+            } finally {
+                _refreshVeilVisible.value = false
+            }
+        }
+    }
 
     init {
         viewModelScope.launch {
-            bridge.errors.collect { msg ->
-                if (isBridgeMode()) emitToast(msg)
+            val loaded = withContext(Dispatchers.IO) { prefsStore.loadPrefs() }
+            _prefs.value = loaded
+            val st = droidspaces.refreshStatus(loaded.selectedContainer)
+            val chosen = st.selectedContainer.ifBlank { loaded.selectedContainer }
+            if (chosen != loaded.selectedContainer && chosen.isNotBlank()) {
+                val updated = loaded.copy(selectedContainer = chosen)
+                _prefs.value = updated
+                withContext(Dispatchers.IO) { prefsStore.savePrefs(updated) }
+            }
+            if (st.rootAvailable && st.binaryInstalled && chosen.isNotBlank()) {
+                connectContainer(chosen, autoConfigure = true, silentToast = true)
             }
         }
-        startBootSequence()
-    }
-
-    fun startBootSequence() {
-        viewModelScope.launch {
-            val st = installer.refreshOnBoot()
-            knowledgeManager.ensureBundledSeeded()
-            knowledgeManager.refreshState()
-            if (isBridgeMode()) {
-                bridge.connect(engine.prefs.value.localServerUrl) { engine.prefs.value.language }
-            } else if (st.coreReady) {
-                engine.bootAfterCoreInstalled()
-            }
-        }
-    }
-
-    fun refreshRuntimeStatus() {
-        viewModelScope.launch {
-            installer.refreshStatus()
-            knowledgeManager.refreshState()
-        }
-    }
-
-    fun installAntigravityCore() {
-        viewModelScope.launch {
-            engine.stopIdleProcess()
-            val res = installer.installAntigravityCore()
-            knowledgeManager.refreshState()
-            res.onSuccess { ver ->
-                emitToast(if (s().isId) "Antigravity Core ($ver) siap" else "Antigravity Core ($ver) ready")
-                if (!isBridgeMode()) engine.bootAfterCoreInstalled()
-            }.onFailure { err ->
-                if (err !is InterruptedException) emitToast(err.message ?: "Download failed")
-            }
-        }
-    }
-
-    fun installLinuxBase(reinstall: Boolean) {
-        viewModelScope.launch {
-            val res = installer.installLinuxBase(reinstall)
-            knowledgeManager.refreshState()
-            res.onSuccess {
-                emitToast(if (s().isId) "Linux Base siap" else "Linux Base ready")
-            }.onFailure { err ->
-                if (err !is InterruptedException) emitToast(err.message ?: "Download failed")
-            }
-        }
-    }
-
-    fun installToolPackages(names: List<String>, reinstall: Boolean = false) {
-        viewModelScope.launch {
-            val res = installer.installPackages(names, reinstall)
-            knowledgeManager.refreshState()
-            res.onSuccess { count ->
-                emitToast(
-                    if (count == 0) (if (s().isId) "Paket sudah terinstall" else "Already installed")
-                    else (if (s().isId) "$count paket terinstall" else "Installed $count package(s)")
-                )
-            }.onFailure { err ->
-                if (err !is InterruptedException) emitToast(err.message ?: "Package install failed")
-            }
-        }
-    }
-
-    fun upgradeAllPackages() {
-        viewModelScope.launch {
-            val res = installer.upgradePackages()
-            knowledgeManager.refreshState()
-            res.onSuccess { count ->
-                emitToast(
-                    if (count == 0) (if (s().isId) "Semua paket sudah terbaru" else "All packages up to date")
-                    else (if (s().isId) "$count paket di-upgrade" else "Upgraded $count package(s)")
-                )
-            }.onFailure { err ->
-                if (err !is InterruptedException) emitToast(err.message ?: "Upgrade failed")
-            }
-        }
-    }
-
-    fun removeAntigravityCore() {
-        viewModelScope.launch {
-            engine.stopIdleProcess()
-            installer.removeAntigravityCore()
-            knowledgeManager.refreshState()
-            emitToast(if (s().isId) "Antigravity Core dihapus" else "Antigravity Core removed")
-        }
-    }
-
-    fun removeLinuxBase() {
-        viewModelScope.launch {
-            installer.removeLinuxBase()
-            knowledgeManager.refreshState()
-            emitToast(if (s().isId) "Linux Base dihapus" else "Linux Base removed")
-        }
-    }
-
-    fun cancelRuntimeTask() {
-        installer.cancelActiveTask()
-    }
-
-    private fun runSoftRefreshVeil(action: () -> Unit) {
-        viewModelScope.launch {
-            _refreshVeilVisible.value = true
-            delay(180L)
-            action()
-            delay(210L)
-            _refreshVeilVisible.value = false
-        }
-    }
-
-    fun switchEngineMode(mode: EngineMode, serverUrl: String = engine.prefs.value.localServerUrl) {
-        val normUrl = bridge.normalizeUrl(serverUrl)
-        val alreadySame = engine.prefs.value.engineMode == mode && engine.prefs.value.localServerUrl == normUrl
-        if (alreadySame && (mode == EngineMode.STANDALONE || bridge.uiState.value.bridgeConnected)) return
 
         viewModelScope.launch {
-            _refreshVeilVisible.value = true
-            delay(160L)
-            engine.updateEngineMode(mode, normUrl)
-            val st = s()
-            if (mode == EngineMode.LOCAL_BRIDGE) {
-                engine.stopIdleProcess()
-                val healthy = bridge.checkHealth(normUrl)
-                bridge.connect(normUrl) { engine.prefs.value.language }
-                delay(220L)
-                _refreshVeilVisible.value = false
-                emitToast(if (healthy) st.toastSwitchedBridge else st.toastBridgeUnavailable)
-            } else {
-                bridge.disconnect()
-                if (installer.state.value.coreReady) {
-                    engine.bootAfterCoreInstalled()
+            var wasActive = false
+            daemon.oauth.collect { st ->
+                if (st.active) {
+                    wasActive = true
+                } else if (wasActive) {
+                    wasActive = false
+                    if (st.error.isNullOrBlank() && _inAppLoginProfile.value != null) {
+                        _inAppLoginProfile.value = null
+                        showToast(
+                            if (s().isId) "Login Antigravity berhasil"
+                            else "Antigravity signed in"
+                        )
+                    }
                 }
-                delay(200L)
-                _refreshVeilVisible.value = false
-                emitToast(st.toastSwitchedStandalone)
             }
         }
     }
 
-    fun retryBridgeConnection() {
+    fun refreshDroidspaces() {
         viewModelScope.launch {
-            val res = bridge.reconnectNow()
-            val st = s()
-            res.onSuccess { emitToast(st.toastSwitchedBridge) }
-                .onFailure { emitToast(it.message ?: st.toastBridgeUnavailable) }
+            droidspaces.refreshStatus(_prefs.value.selectedContainer)
         }
     }
 
-    fun startOAuthLogin(profileId: String = uiState.value.activeProfile) {
-        if (!isBridgeMode() && !installer.state.value.coreReady) {
-            emitToast(
-                if (s().isId) "Download Antigravity Core di Settings → Runtime & Paket dulu"
-                else "Download Antigravity Core in Settings → Runtime & Packages first"
+    fun selectContainer(name: String) {
+        val updated = _prefs.value.copy(selectedContainer = name)
+        _prefs.value = updated
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { prefsStore.savePrefs(updated) }
+            connectContainer(name, autoConfigure = true)
+        }
+    }
+
+    fun connectContainer(
+        name: String = _prefs.value.selectedContainer,
+        autoConfigure: Boolean = true,
+        silentToast: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val res = droidspaces.ensureDaemonReady(
+                containerName = name,
+                urlOverride = _prefs.value.daemonUrlOverride,
+                autoConfigureContainer = autoConfigure
             )
-            return
-        }
-        _inAppLoginProfile.value = profileId
-        if (isBridgeMode()) {
-            viewModelScope.launch {
-                val res = bridge.startOAuthLogin(profileId) { url ->
-                    oauthRunner.openUrlInBrowser(url)
+            res.onSuccess { conn ->
+                daemon.connect(conn.baseUrl, conn.token)
+                if (!silentToast) {
+                    showToast(
+                        if (s().isId) "Terhubung ke container $name"
+                        else "Connected to container $name"
+                    )
                 }
-                res.onFailure { err ->
-                    emitToast(err.message ?: "Failed to start Termux login")
+            }.onFailure { e ->
+                if (!silentToast) {
+                    showToast(e.message ?: "Failed to connect container")
                 }
             }
-            return
         }
+    }
+
+    fun startContainer(name: String = _prefs.value.selectedContainer) {
         viewModelScope.launch {
-            val res = oauthRunner.runLogin(profileId)
-            res.onSuccess { email ->
-                _inAppLoginProfile.value = null
-                _refreshVeilVisible.value = true
-                engine.onLoginCompleted(profileId, email)
-                delay(200L)
-                _refreshVeilVisible.value = false
-                val st = s()
-                emitToast(if (email.isNotBlank()) "${st.toastSignedInAs} $email" else st.toastSignedIn)
-            }.onFailure { err ->
-                emitToast(err.message ?: "Sign-in cancelled")
+            droidspaces.startContainer(name).onSuccess {
+                connectContainer(name, autoConfigure = true)
+            }.onFailure { e ->
+                showToast(e.message ?: "Failed to start container")
             }
         }
     }
 
-    fun submitOAuthCode(code: String) {
-        if (isBridgeMode()) {
-            viewModelScope.launch {
-                val res = bridge.submitOAuthCode(code)
-                res.onSuccess { email ->
-                    _inAppLoginProfile.value = null
-                    _refreshVeilVisible.value = true
-                    delay(200L)
-                    _refreshVeilVisible.value = false
-                    val st = s()
-                    emitToast(if (email.isNotBlank()) "${st.toastSignedInAs} $email" else st.toastSignedIn)
-                }.onFailure { err ->
-                    emitToast(err.message ?: "Verification failed")
+    fun stopContainer(name: String = _prefs.value.selectedContainer) {
+        viewModelScope.launch {
+            daemon.disconnect()
+            droidspaces.stopContainer(name).onSuccess {
+                showToast(if (s().isId) "Container $name dihentikan" else "Container $name stopped")
+            }.onFailure { e ->
+                showToast(e.message ?: "Failed to stop container")
+            }
+        }
+    }
+
+    fun selectAgent(agent: AgentKind) {
+        viewModelScope.launch {
+            withRefreshVeil {
+                daemon.selectAgent(agent).onFailure { e ->
+                    showToast(e.message ?: "Failed to switch agent")
                 }
             }
-        } else {
-            oauthRunner.submitManualCode(code)
         }
     }
 
-    fun cancelOAuthLogin() {
-        oauthRunner.cancel()
-        bridge.cancelOAuthLogin()
-        _inAppLoginProfile.value = null
-    }
-
-    fun openExternalUrl(url: String) {
-        oauthRunner.openUrlInBrowser(url)
+    fun restartAgent() {
+        viewModelScope.launch {
+            withRefreshVeil {
+                daemon.restartAgent().onSuccess {
+                    showToast(if (s().isId) "Agent di-restart" else "Agent restarted")
+                }.onFailure { e ->
+                    showToast(e.message ?: "Restart failed")
+                }
+            }
+        }
     }
 
     fun sendPrompt(text: String) {
         val atts = _pendingAttachments.value
         if (text.isBlank() && atts.isEmpty()) return
-        if (!isBridgeMode() && !installer.state.value.coreReady) {
-            emitToast(
-                if (s().isId) "Download Antigravity Core di Settings → Runtime & Paket dulu"
-                else "Download Antigravity Core in Settings → Runtime & Packages first"
-            )
+        if (!uiState.value.connected) {
+            showToast(if (s().isId) "Container belum terhubung" else "Container not connected")
             return
         }
         _pendingAttachments.value = emptyList()
         viewModelScope.launch {
-            runCatching {
-                if (isBridgeMode()) {
-                    bridge.sendPrompt(text, atts)
-                } else {
-                    engine.sendPrompt(text, atts)
+            daemon.sendPrompt(text, atts).onFailure { e ->
+                if (atts.isNotEmpty()) {
+                    _pendingAttachments.update { current -> atts + current }
                 }
-            }.onFailure { emitToast(it.message ?: "Failed to send") }
-            _uploadsBytes.value = attachmentManager.uploadsSizeBytes()
+                showToast(e.message ?: "Send failed")
+            }
         }
     }
 
     fun stopTurn() {
-        if (isBridgeMode()) bridge.cancelTurn() else engine.cancelTurn()
+        viewModelScope.launch { daemon.cancelTurn() }
     }
 
     fun newChat(cwd: String? = null) {
         viewModelScope.launch {
             _sessionLoading.value = true
             try {
-                runCatching {
-                    if (isBridgeMode()) bridge.newSession(cwd) else engine.newSession(cwd)
-                }.onFailure { emitToast(it.message ?: "Failed to create chat") }
+                daemon.newSession(cwd).onFailure { e ->
+                    showToast(e.message ?: "New chat failed")
+                }
             } finally {
                 _sessionLoading.value = false
             }
@@ -367,21 +263,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _sessionLoading.value = true
             try {
-                runCatching {
-                    if (isBridgeMode()) {
-                        bridge.loadSession(
-                            sessionId = session.sessionId,
-                            cwd = session.cwd.ifBlank { null },
-                            title = session.title
-                        )
-                    } else {
-                        engine.loadSession(
-                            sessionId = session.sessionId,
-                            cwd = session.cwd.ifBlank { null },
-                            title = session.title
-                        )
-                    }
-                }.onFailure { emitToast(it.message ?: "Failed to open conversation") }
+                daemon.loadSession(session.sessionId, session.cwd.ifBlank { null }).onFailure { e ->
+                    showToast(e.message ?: "Failed to load session")
+                }
             } finally {
                 _sessionLoading.value = false
             }
@@ -390,293 +274,311 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteSession(session: SessionSummary) {
         viewModelScope.launch {
-            val res = if (isBridgeMode()) {
-                bridge.deleteSession(session.sessionId)
-            } else {
-                engine.deleteSession(session.sessionId)
+            daemon.deleteSession(session.sessionId).onSuccess {
+                showToast(if (s().isId) "Chat dihapus" else "Chat deleted")
+            }.onFailure { e ->
+                showToast(e.message ?: "Delete failed")
             }
-            res.onSuccess { emitToast(s().toastChatDeleted) }
-                .onFailure { emitToast(it.message ?: s().errDeleteFailed) }
         }
     }
 
     fun refreshSessions(manual: Boolean = false) {
         viewModelScope.launch {
-            if (isBridgeMode()) bridge.refreshSessions(manual = manual)
-            else engine.refreshSessions(manual = manual)
+            daemon.refreshSessions().onSuccess {
+                if (manual) showToast(if (s().isId) "Daftar chat diperbarui" else "Chats refreshed")
+            }.onFailure { e ->
+                if (manual) showToast(e.message ?: "Refresh failed")
+            }
         }
     }
 
     fun setConfig(configId: String, value: String) {
         viewModelScope.launch {
-            runCatching {
-                if (isBridgeMode()) bridge.setConfigOption(configId, value)
-                else engine.setConfigOption(configId, value)
-            }.onFailure { emitToast(it.message ?: "Failed to update config") }
+            daemon.setConfigOption(configId, value).onFailure { e ->
+                showToast(e.message ?: "Failed to update option")
+            }
         }
     }
 
-    fun resolvePermission(rpcId: String, optionId: String, enableAuto: Boolean) {
-        if (isBridgeMode()) {
-            bridge.resolvePermission(rpcId, optionId, enableAuto)
-        } else {
-            engine.resolvePermission(rpcId, optionId, enableAuto)
-        }
-    }
-
-    fun refreshQuota(force: Boolean) {
+    fun resolvePermission(rpcId: String, optionId: String, autoApprove: Boolean) {
         viewModelScope.launch {
-            if (isBridgeMode()) bridge.refreshQuota(force) else engine.refreshQuota(force)
+            daemon.resolvePermission(rpcId, optionId, autoApprove)
         }
+    }
+
+    fun toggleAutoApprove(enabled: Boolean) {
+        viewModelScope.launch { daemon.setAutoApprove(enabled) }
+    }
+
+    fun refreshRuntimeStatus() {
+        viewModelScope.launch {
+            droidspaces.refreshStatus(_prefs.value.selectedContainer)
+            if (uiState.value.connected) {
+                daemon.refreshRuntimeStatus()
+            }
+        }
+    }
+
+    fun checkRuntimeUpdates() {
+        viewModelScope.launch {
+            daemon.checkRuntimeUpdates().onSuccess { snap ->
+                val count = snap.components.count { it.installed && it.updateAvailable }
+                showToast(
+                    if (count > 0) {
+                        if (s().isId) "$count update tersedia dari upstream" else "$count upstream update(s) available"
+                    } else {
+                        if (s().isId) "Semua komponen sudah versi terbaru" else "All components are up to date"
+                    }
+                )
+            }.onFailure { e ->
+                showToast(e.message ?: "Update check failed")
+            }
+        }
+    }
+
+    fun installRuntimeComponent(id: String) {
+        viewModelScope.launch {
+            daemon.installRuntimeComponent(id).onFailure { e ->
+                showToast(e.message ?: "Install failed")
+            }
+        }
+    }
+
+    fun updateAllRuntime() {
+        viewModelScope.launch {
+            daemon.updateAllRuntime().onFailure { e ->
+                showToast(e.message ?: "Update all failed")
+            }
+        }
+    }
+
+    fun installCustomApt(packages: List<String>) {
+        if (packages.isEmpty()) return
+        viewModelScope.launch {
+            daemon.installAptPackages(packages).onFailure { e ->
+                showToast(e.message ?: "Package install failed")
+            }
+        }
+    }
+
+    fun saveProvider(
+        id: String?,
+        name: String,
+        apiMode: ProviderApiMode,
+        baseUrl: String,
+        apiKey: String,
+        models: List<String>,
+        defaultModel: String,
+        enabled: Boolean,
+        setActive: Boolean
+    ) {
+        viewModelScope.launch {
+            daemon.upsertProvider(
+                id = id,
+                name = name,
+                apiMode = apiMode,
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                models = models,
+                defaultModel = defaultModel,
+                enabled = enabled,
+                setActive = setActive
+            ).onSuccess {
+                showToast(
+                    if (s().isId) "Provider disimpan & disinkron ke Hermes + OpenCode"
+                    else "Provider saved & synced to Hermes + OpenCode"
+                )
+            }.onFailure { e ->
+                showToast(e.message ?: "Failed to save provider")
+            }
+        }
+    }
+
+    fun deleteProvider(id: String) {
+        viewModelScope.launch {
+            daemon.deleteProvider(id).onSuccess {
+                showToast(if (s().isId) "Provider dihapus" else "Provider removed")
+            }
+        }
+    }
+
+    fun activateProvider(id: String) {
+        viewModelScope.launch {
+            daemon.activateProvider(id).onSuccess {
+                showToast(
+                    if (s().isId) "Provider aktif disinkron ke Hermes + OpenCode"
+                    else "Active provider synced to Hermes + OpenCode"
+                )
+            }
+        }
+    }
+
+    suspend fun testProvider(id: String): ProviderTestResult {
+        return daemon.testProvider(id).getOrElse {
+            ProviderTestResult(ok = false, statusCode = 0, latencyMs = 0, message = it.message ?: "Test failed")
+        }
+    }
+
+    fun refreshQuota() {
+        viewModelScope.launch { daemon.refreshAgyQuota() }
     }
 
     fun switchAccount(profileId: String) {
         viewModelScope.launch {
-            _refreshVeilVisible.value = true
-            delay(160L)
-            val res = if (isBridgeMode()) {
-                bridge.switchProfile(profileId)
-            } else {
-                engine.switchProfile(profileId)
-            }
-            delay(180L)
-            _refreshVeilVisible.value = false
-            res.onSuccess {
-                emitToast("${s().toastSwitchedProfile} $profileId")
-            }.onFailure { err ->
-                val msg = err.message ?: ""
-                if (msg.startsWith("NEED_LOGIN:")) {
-                    startOAuthLogin(msg.removePrefix("NEED_LOGIN:"))
-                } else {
-                    emitToast(msg.ifBlank { "Account switch failed" })
+            withRefreshVeil {
+                daemon.switchAgyProfile(profileId).onFailure { e ->
+                    showToast(e.message ?: "Switch account failed")
                 }
             }
         }
     }
 
     fun logoutAccount(profileId: String) {
-        if (isBridgeMode()) return
         viewModelScope.launch {
-            _refreshVeilVisible.value = true
-            delay(160L)
-            engine.logoutProfile(profileId)
-            delay(180L)
-            _refreshVeilVisible.value = false
-            emitToast("${s().toastSignedOut} $profileId")
-        }
-    }
-
-    fun importVaultFromUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _refreshVeilVisible.value = true
-            delay(160L)
-            val cr = getApplication<Application>().contentResolver
-            val res = runCatching {
-                cr.openInputStream(uri)?.use { ins ->
-                    engine.importVaultBackup(ins).getOrThrow()
-                } ?: throw IllegalStateException("Cannot read backup file.")
-            }
-            delay(200L)
-            _refreshVeilVisible.value = false
-            res.onSuccess { count ->
-                oauthRunner.cancel()
-                _inAppLoginProfile.value = null
-                emitToast("${s().toastImportedAccounts} ($count)")
-            }.onFailure { err ->
-                emitToast(err.message ?: "Import failed")
+            daemon.logoutAgyProfile(profileId).onSuccess {
+                showToast(if (s().isId) "Akun #$profileId keluar" else "Account #$profileId signed out")
             }
         }
     }
 
-    fun exportVaultToUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cr = getApplication<Application>().contentResolver
-            val res = runCatching {
-                cr.openOutputStream(uri)?.use { out ->
-                    engine.exportVaultBackup(out).getOrThrow()
-                } ?: throw IllegalStateException("Cannot write backup file.")
-            }
-            res.onSuccess { count ->
-                emitToast("${s().toastExportedAccounts} ($count)")
-            }.onFailure { err ->
-                emitToast(err.message ?: "Export failed")
-            }
-        }
-    }
-
-    fun syncKnowledgeFromTermux() {
+    fun startOAuthLogin(profileId: String) {
+        _inAppLoginProfile.value = profileId
         viewModelScope.launch {
-            val url = engine.prefs.value.localServerUrl
-            val res = knowledgeManager.syncFromTermuxBridge(url)
-            res.onSuccess { skillCount ->
-                if (!isBridgeMode() && engine.uiState.value.ready && !engine.uiState.value.busy) {
-                    _refreshVeilVisible.value = true
-                    delay(140L)
-                    engine.forceRestart()
-                    delay(160L)
-                    _refreshVeilVisible.value = false
-                }
-                val st = s()
-                emitToast(
-                    if (st.isId) "Skills & rules tersinkron dari Termux ($skillCount skills)"
-                    else "Synced skills & rules from Termux ($skillCount skills)"
-                )
-            }.onFailure { err ->
-                emitToast(err.message ?: "Termux sync failed")
+            daemon.startAgyOAuth(profileId).onFailure { e ->
+                showToast(e.message ?: "Failed to start OAuth")
             }
         }
     }
 
-    fun importKnowledgeFromUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cr = getApplication<Application>().contentResolver
-            val res = runCatching {
-                cr.openInputStream(uri)?.use { ins ->
-                    knowledgeManager.importKnowledgeZip(ins).getOrThrow()
-                } ?: throw IllegalStateException("Cannot read knowledge ZIP.")
-            }
-            res.onSuccess { skillCount ->
-                if (!isBridgeMode() && engine.uiState.value.ready && !engine.uiState.value.busy) {
-                    _refreshVeilVisible.value = true
-                    delay(140L)
-                    engine.forceRestart()
-                    delay(160L)
-                    _refreshVeilVisible.value = false
-                }
-                val st = s()
-                emitToast(
-                    if (st.isId) "Berhasil impor knowledge & skills ($skillCount skills)"
-                    else "Imported knowledge & skills ($skillCount skills)"
-                )
-            }.onFailure { err ->
-                emitToast(err.message ?: "Knowledge import failed")
+    fun submitOAuthCode(code: String) {
+        viewModelScope.launch {
+            daemon.submitAgyOAuthCode(code).onFailure { e ->
+                showToast(e.message ?: "Code submit failed")
             }
         }
     }
 
-    fun exportKnowledgeToUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cr = getApplication<Application>().contentResolver
-            val res = runCatching {
-                cr.openOutputStream(uri)?.use { out ->
-                    knowledgeManager.exportKnowledgeZip(out).getOrThrow()
-                } ?: throw IllegalStateException("Cannot write knowledge ZIP.")
-            }
-            res.onSuccess { count ->
-                val st = s()
-                emitToast(
-                    if (st.isId) "Backup knowledge disimpan ($count file)"
-                    else "Knowledge backup saved ($count files)"
-                )
-            }.onFailure { err ->
-                emitToast(err.message ?: "Knowledge export failed")
-            }
-        }
+    fun cancelOAuthLogin() {
+        _inAppLoginProfile.value = null
+        viewModelScope.launch { daemon.cancelAgyOAuth() }
+    }
+
+    fun setMemoryEnabled(enabled: Boolean) {
+        viewModelScope.launch { daemon.toggleMemoryEnabled(enabled) }
+    }
+
+    fun addMemory(text: String) {
+        if (text.isBlank()) return
+        viewModelScope.launch { daemon.addMemory(text) }
+    }
+
+    fun deleteMemory(id: String) {
+        viewModelScope.launch { daemon.deleteMemory(id) }
+    }
+
+    fun clearAllMemories() {
+        viewModelScope.launch { daemon.clearMemories() }
     }
 
     fun updateDisplayPrefs(
         themeMode: ThemeMode,
-        lang: AppLang,
+        language: AppLang,
         fontChoice: FontChoice,
-        dynamicColor: Boolean = engine.prefs.value.dynamicColor,
-        colorPalette: ColorPalette = engine.prefs.value.colorPalette
+        dynamicColor: Boolean,
+        colorPalette: ColorPalette
     ) {
-        runSoftRefreshVeil {
-            engine.updateDisplayPrefs(themeMode, lang, fontChoice, dynamicColor, colorPalette)
-        }
-    }
-
-    fun toggleAutoApprove(enabled: Boolean) {
-        engine.setAutoApprove(enabled)
-        if (isBridgeMode()) {
-            bridge.setAutoApprove(enabled)
-        }
-    }
-
-    fun restartEngine() {
         viewModelScope.launch {
-            _refreshVeilVisible.value = true
-            delay(160L)
-            val res = if (isBridgeMode()) {
-                bridge.reconnectNow()
-            } else if (!installer.state.value.coreReady) {
-                Result.failure(IllegalStateException(
-                    if (s().isId) "Download Antigravity Core di Settings → Runtime & Paket dulu"
-                    else "Download Antigravity Core in Settings → Runtime & Packages first"
-                ))
-            } else {
-                engine.forceRestart()
-            }
-            delay(180L)
-            _refreshVeilVisible.value = false
-            val st = s()
-            res.onSuccess {
-                emitToast(if (isBridgeMode()) st.toastSwitchedBridge else st.toastEngineRestarted)
-            }.onFailure {
-                emitToast(it.message ?: st.toastEngineRestartFailed)
+            withRefreshVeil {
+                val updated = _prefs.value.copy(
+                    themeMode = themeMode,
+                    language = language,
+                    fontChoice = fontChoice,
+                    dynamicColor = dynamicColor,
+                    colorPalette = colorPalette
+                )
+                _prefs.value = updated
+                withContext(Dispatchers.IO) { prefsStore.savePrefs(updated) }
             }
         }
     }
 
-    // Memory actions (fully localized)
-    fun setMemoryEnabled(enabled: Boolean) {
-        memoryManager.setEnabled(enabled)
-        val st = s()
-        emitToast(if (enabled) st.toastMemoryEnabled else st.toastMemoryDisabled)
+    fun updateDaemonUrlOverride(url: String) {
+        val clean = url.trim().trimEnd('/')
+        val updated = _prefs.value.copy(daemonUrlOverride = clean)
+        _prefs.value = updated
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { prefsStore.savePrefs(updated) }
+            connectContainer(_prefs.value.selectedContainer, autoConfigure = false)
+        }
     }
 
-    fun addMemory(content: String) {
-        memoryManager.addMemory(content)
-        emitToast(s().toastMemorySaved)
+    suspend fun loadDirectory(path: String): Triple<List<DirEntry>, String?, List<DirEntry>> {
+        return daemon.listDirectory(path.ifBlank { null })
     }
 
-    fun deleteMemory(id: String) {
-        memoryManager.deleteMemory(id)
-        emitToast(s().toastMemoryDeleted)
-    }
-
-    fun clearAllMemories() {
-        memoryManager.clearAll()
-        emitToast(s().toastMemoryCleared)
+    suspend fun loadFilePreview(path: String): FilePreviewData {
+        return daemon.readFilePreview(path)
     }
 
     fun importUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val added = uris.mapNotNull { attachmentManager.importUri(it) }
-            if (added.isNotEmpty()) {
-                _pendingAttachments.value = _pendingAttachments.value + added
-                _uploadsBytes.value = attachmentManager.uploadsSizeBytes()
+        viewModelScope.launch {
+            var uploaded = 0
+            for (uri in uris) {
+                val staged = withContext(Dispatchers.IO) { attachmentManager.stageUri(uri) } ?: continue
+                try {
+                    val res = daemon.uploadFile(staged.file, staged.displayName, staged.mimeType)
+                    res.onSuccess { meta ->
+                        _pendingAttachments.update { it + meta }
+                        uploaded++
+                    }
+                } finally {
+                    staged.file.delete()
+                }
+            }
+            if (uploaded == 0) {
+                showToast(if (s().isId) "Gagal mengunggah lampiran" else "Failed to upload attachment")
             }
         }
     }
 
     fun importCameraFile(file: File) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val att = attachmentManager.importCameraFile(file)
-            if (att != null) {
-                _pendingAttachments.value = _pendingAttachments.value + att
-                _uploadsBytes.value = attachmentManager.uploadsSizeBytes()
+        viewModelScope.launch {
+            try {
+                if (!file.isFile || file.length() <= 0L) return@launch
+                daemon.uploadFile(file, "Camera Photo.jpg", "image/jpeg").onSuccess { meta ->
+                    _pendingAttachments.update { it + meta }
+                }.onFailure { e ->
+                    showToast(e.message ?: "Upload failed")
+                }
+            } finally {
+                file.delete()
             }
         }
     }
 
     fun removePendingAttachment(id: String) {
-        _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id == id }
+        _pendingAttachments.update { list -> list.filterNot { it.id == id } }
     }
 
     fun toggleVoiceRecording() {
         if (voiceRecorder.state.value.recording) {
-            viewModelScope.launch(Dispatchers.IO) {
-                val wav = voiceRecorder.stopAndSave()
-                if (wav != null) {
-                    _pendingAttachments.value = _pendingAttachments.value + wav
-                    _uploadsBytes.value = attachmentManager.uploadsSizeBytes()
+            viewModelScope.launch {
+                val staged = withContext(Dispatchers.IO) { voiceRecorder.stopAndSave() } ?: return@launch
+                try {
+                    daemon.uploadFile(staged.file, staged.displayName, staged.mimeType).onSuccess { meta ->
+                        _pendingAttachments.update { it + meta }
+                    }.onFailure { e ->
+                        showToast(e.message ?: "Voice upload failed")
+                    }
+                } finally {
+                    staged.file.delete()
                 }
             }
         } else {
-            if (!voiceRecorder.start()) {
-                emitToast("Microphone unavailable")
+            val ok = voiceRecorder.start()
+            if (!ok) {
+                showToast(if (s().isId) "Mikrofon tidak tersedia" else "Microphone unavailable")
             }
         }
     }
@@ -686,45 +588,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearUploadsCache() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val freed = attachmentManager.clearUploadsCache()
-            _uploadsBytes.value = attachmentManager.uploadsSizeBytes()
-            withContext(Dispatchers.Main) {
-                emitToast("${s().toastCacheCleared} (${AttachmentManager.formatBytes(freed)})")
+        viewModelScope.launch {
+            daemon.clearUploads().onSuccess {
+                showToast(if (s().isId) "Cache unggahan dibersihkan" else "Uploads cache cleared")
             }
         }
     }
 
-    suspend fun loadDirectory(path: String): Triple<List<DirEntry>, String?, List<DirEntry>> {
-        return if (isBridgeMode()) {
-            bridge.listDirectory(path.ifBlank { null })
-        } else {
-            withContext(Dispatchers.IO) {
-                val (dirs, parent) = attachmentManager.listDirectory(path)
-                val presets = attachmentManager.getWorkspacePresets()
-                Triple(dirs, parent, presets)
+    fun openExternalUrl(rawUrl: String) {
+        val url = rawUrl.trim()
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        val scheme = parsed.scheme?.lowercase()
+        if (scheme != "https" && scheme != "http") {
+            showToast(if (s().isId) "Tautan tidak didukung" else "Unsupported URL scheme")
+            return
+        }
+        try {
+            val customTabs = CustomTabsIntent.Builder().setShowTitle(true).build()
+            customTabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            customTabs.launchUrl(appContext, parsed)
+        } catch (_: Throwable) {
+            runCatching {
+                appContext.startActivity(
+                    Intent(Intent.ACTION_VIEW, parsed).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
             }
         }
-    }
-
-    suspend fun loadFilePreview(path: String): FilePreviewData {
-        return if (isBridgeMode()) {
-            bridge.readFilePreview(path)
-        } else {
-            withContext(Dispatchers.IO) {
-                attachmentManager.readFilePreview(path)
-            }
-        }
-    }
-
-    private fun emitToast(msg: String) {
-        _toast.tryEmit(msg)
     }
 
     override fun onCleared() {
-        voiceRecorder.cancel()
-        oauthRunner.cancel()
-        bridge.disconnect()
+        daemon.close()
+        voiceRecorder.close()
         super.onCleared()
     }
 }

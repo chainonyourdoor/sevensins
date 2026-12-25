@@ -20,6 +20,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -577,8 +578,8 @@ val JetBrainsMonoFamily = FontFamily(
 
 fun resolveFontFamily(choice: FontChoice): FontFamily = when (choice) {
     FontChoice.SYSTEM -> FontFamily.Default
-    FontChoice.ANTHROPIC_SANS -> AnthropicSansFamily
-    FontChoice.ANTHROPIC_SERIF -> AnthropicSerifFamily
+    FontChoice.SANS -> AnthropicSansFamily
+    FontChoice.SERIF -> AnthropicSerifFamily
 }
 
 private fun buildTypography(font: FontFamily) = Typography(
@@ -650,62 +651,65 @@ fun ClaudeTheme(
     val context = LocalContext.current
     val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    val (claude, materialScheme) = if (useDynamic) {
-        val dyn = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        fromDynamicScheme(dyn, isDark) to dyn
-    } else {
-        val c = resolveStaticPalette(colorPalette, isDark)
-        val m = if (isDark) {
-            darkColorScheme(
-                primary = c.accent,
-                onPrimary = c.onAccent,
-                primaryContainer = c.heroContainer,
-                onPrimaryContainer = c.onHeroContainer,
-                secondary = c.accentSecondary,
-                secondaryContainer = c.userBubbleBg,
-                onSecondaryContainer = c.userBubbleText,
-                background = c.bgPrimary,
-                onBackground = c.textPrimary,
-                surface = c.bgPrimary,
-                onSurface = c.textPrimary,
-                surfaceContainerLow = c.bgSecondary,
-                surfaceContainer = c.bgSurface,
-                surfaceContainerHigh = c.bgElevated,
-                surfaceContainerHighest = c.bgHover,
-                surfaceVariant = c.bgElevated,
-                onSurfaceVariant = c.textSecondary,
-                outline = c.borderDefault,
-                outlineVariant = c.borderSubtle,
-                error = c.danger
-            )
+    val (claude, materialScheme) = remember(useDynamic, colorPalette, isDark) {
+        if (useDynamic) {
+            val dyn = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            fromDynamicScheme(dyn, isDark) to dyn
         } else {
-            lightColorScheme(
-                primary = c.accent,
-                onPrimary = c.onAccent,
-                primaryContainer = c.heroContainer,
-                onPrimaryContainer = c.onHeroContainer,
-                secondary = c.accentSecondary,
-                secondaryContainer = c.userBubbleBg,
-                onSecondaryContainer = c.userBubbleText,
-                background = c.bgPrimary,
-                onBackground = c.textPrimary,
-                surface = c.bgPrimary,
-                onSurface = c.textPrimary,
-                surfaceContainerLow = c.bgSecondary,
-                surfaceContainer = c.bgSurface,
-                surfaceContainerHigh = c.bgElevated,
-                surfaceContainerHighest = c.bgHover,
-                surfaceVariant = c.bgElevated,
-                onSurfaceVariant = c.textSecondary,
-                outline = c.borderDefault,
-                outlineVariant = c.borderSubtle,
-                error = c.danger
-            )
+            val c = resolveStaticPalette(colorPalette, isDark)
+            val m = if (isDark) {
+                darkColorScheme(
+                    primary = c.accent,
+                    onPrimary = c.onAccent,
+                    primaryContainer = c.heroContainer,
+                    onPrimaryContainer = c.onHeroContainer,
+                    secondary = c.accentSecondary,
+                    secondaryContainer = c.userBubbleBg,
+                    onSecondaryContainer = c.userBubbleText,
+                    background = c.bgPrimary,
+                    onBackground = c.textPrimary,
+                    surface = c.bgPrimary,
+                    onSurface = c.textPrimary,
+                    surfaceContainerLow = c.bgSecondary,
+                    surfaceContainer = c.bgSurface,
+                    surfaceContainerHigh = c.bgElevated,
+                    surfaceContainerHighest = c.bgHover,
+                    surfaceVariant = c.bgElevated,
+                    onSurfaceVariant = c.textSecondary,
+                    outline = c.borderDefault,
+                    outlineVariant = c.borderSubtle,
+                    error = c.danger
+                )
+            } else {
+                lightColorScheme(
+                    primary = c.accent,
+                    onPrimary = c.onAccent,
+                    primaryContainer = c.heroContainer,
+                    onPrimaryContainer = c.onHeroContainer,
+                    secondary = c.accentSecondary,
+                    secondaryContainer = c.userBubbleBg,
+                    onSecondaryContainer = c.userBubbleText,
+                    background = c.bgPrimary,
+                    onBackground = c.textPrimary,
+                    surface = c.bgPrimary,
+                    onSurface = c.textPrimary,
+                    surfaceContainerLow = c.bgSecondary,
+                    surfaceContainer = c.bgSurface,
+                    surfaceContainerHigh = c.bgElevated,
+                    surfaceContainerHighest = c.bgHover,
+                    surfaceVariant = c.bgElevated,
+                    onSurfaceVariant = c.textSecondary,
+                    outline = c.borderDefault,
+                    outlineVariant = c.borderSubtle,
+                    error = c.danger
+                )
+            }
+            c to m
         }
-        c to m
     }
 
-    val activeFont = resolveFontFamily(fontChoice)
+    val activeFont = remember(fontChoice) { resolveFontFamily(fontChoice) }
+    val typography = remember(activeFont) { buildTypography(activeFont) }
 
     CompositionLocalProvider(
         LocalClaudeColors provides claude,
@@ -713,7 +717,7 @@ fun ClaudeTheme(
     ) {
         MaterialTheme(
             colorScheme = materialScheme,
-            typography = buildTypography(activeFont),
+            typography = typography,
             content = content
         )
     }

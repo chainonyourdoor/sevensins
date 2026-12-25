@@ -17,28 +17,44 @@ import java.util.Locale
 class CoreForegroundService : Service() {
 
     companion object {
-        private const val CHANNEL_ID = "agy_engine_channel"
+        private const val CHANNEL_ID = "sevensins_engine_channel"
         private const val NOTIF_ID = 1091
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_BODY = "body"
         private const val EXTRA_BUSY = "busy"
-        private const val EXTRA_CHANNEL_DESC = "channel_desc"
+
+        private val lock = Any()
+        private val activeReasons = LinkedHashMap<String, Pair<String, String>>()
 
         private fun isSystemId(): Boolean =
             Locale.getDefault().language.lowercase(Locale.US) in setOf("id", "in", "ms")
 
-        fun startOrUpdate(
-            context: Context,
-            title: String,
-            body: String,
-            busy: Boolean,
-            channelDesc: String? = null
-        ) {
+        fun acquire(context: Context, reason: String, title: String, body: String, busy: Boolean) {
+            synchronized(lock) {
+                activeReasons[reason] = title to body
+            }
+            startOrUpdate(context, title, body, busy)
+        }
+
+        fun release(context: Context, reason: String) {
+            var removed = false
+            val remaining: Pair<String, String>? = synchronized(lock) {
+                removed = activeReasons.remove(reason) != null
+                activeReasons.values.lastOrNull()
+            }
+            if (!removed) return
+            if (remaining != null) {
+                startOrUpdate(context, remaining.first, remaining.second, true)
+            } else {
+                stop(context)
+            }
+        }
+
+        private fun startOrUpdate(context: Context, title: String, body: String, busy: Boolean) {
             val intent = Intent(context, CoreForegroundService::class.java).apply {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_BODY, body)
                 putExtra(EXTRA_BUSY, busy)
-                if (!channelDesc.isNullOrBlank()) putExtra(EXTRA_CHANNEL_DESC, channelDesc)
             }
             try {
                 context.startForegroundService(intent)
@@ -50,7 +66,7 @@ class CoreForegroundService : Service() {
             }
         }
 
-        fun stop(context: Context) {
+        private fun stop(context: Context) {
             try {
                 context.stopService(Intent(context, CoreForegroundService::class.java))
             } catch (_: Throwable) {
@@ -66,14 +82,10 @@ class CoreForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val defaultBody = if (isSystemId()) "Engine aktif" else "Engine active"
+        val defaultBody = if (isSystemId()) "Agent aktif" else "Agent active"
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "sevensins"
         val body = intent?.getStringExtra(EXTRA_BODY) ?: defaultBody
         val busy = intent?.getBooleanExtra(EXTRA_BUSY, false) ?: false
-        val chDesc = intent?.getStringExtra(EXTRA_CHANNEL_DESC)
-        if (!chDesc.isNullOrBlank()) {
-            createChannel(chDesc)
-        }
 
         updateWakeLock(busy)
         startForeground(NOTIF_ID, buildNotification(title, body, busy))
@@ -91,11 +103,11 @@ class CoreForegroundService : Service() {
         if (hold) {
             if (wakeLock == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "agy:engine_turn")
+                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sevensins:agent_turn")
                 wakeLock?.setReferenceCounted(false)
             }
             if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(30 * 60 * 1000L) // 30 min max safety timeout
+                wakeLock?.acquire(30 * 60 * 1000L)
             }
         } else {
             if (wakeLock?.isHeld == true) {
@@ -107,12 +119,12 @@ class CoreForegroundService : Service() {
         }
     }
 
-    private fun createChannel(descOverride: String? = null) {
+    private fun createChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        val desc = descOverride ?: if (isSystemId()) {
-            "Menjaga proses agent sevensins tetap berjalan di latar belakang"
+        val desc = if (isSystemId()) {
+            "Menjaga koneksi agent sevensins tetap aktif di latar belakang"
         } else {
-            "Keeps sevensins agent running in the background"
+            "Keeps sevensins agent tasks active in the background"
         }
         val ch = NotificationChannel(
             CHANNEL_ID,

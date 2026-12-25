@@ -3,6 +3,9 @@ name: Build APK
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -11,81 +14,66 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-unknown-linux-musl
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "rust/sevensins-core -> target"
+          workspaces: "daemon -> target"
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-ndk
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
+          tool: cargo-zigbuild
 
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Test Rust core
-        working-directory: rust/sevensins-core
+      - name: Test Rust daemon
+        working-directory: daemon
         run: cargo test
 
-      - name: Test Python vpkg
-        run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
-
-      - name: Build Rust Android library
-        working-directory: rust/sevensins-core
-        env:
-          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+      - name: Build static ARM64 sevensinsd daemon
+        working-directory: daemon
         run: |
-          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            NDK_DIR=$(ls -d "$ANDROID_HOME/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)
-          fi
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            echo "Android NDK not found" >&2
-            exit 1
-          fi
-          export ANDROID_NDK_HOME="$NDK_DIR"
-          cargo ndk -t arm64-v8a -P 26 -o ../../app/src/main/jniLibs build --release
-
-      - name: Generate UniFFI Kotlin bindings
-        working-directory: rust/sevensins-core
-        run: |
-          cargo run --features bindgen-cli --bin uniffi-bindgen -- generate \
-            --language kotlin \
-            --no-format \
-            --out-dir ../../app/src/main/java \
-            target/aarch64-linux-android/release/libsevensins_core.so
+          ulimit -n 8192 || true
+          cargo zigbuild --release --target aarch64-unknown-linux-musl
+          mkdir -p ../app/src/main/assets/daemon
+          cp target/aarch64-unknown-linux-musl/release/sevensinsd ../app/src/main/assets/daemon/sevensinsd
+          sha256sum ../app/src/main/assets/daemon/sevensinsd | awk '{print $1}' > ../app/src/main/assets/daemon/sevensinsd.sha256
+          ls -lh ../app/src/main/assets/daemon/
 
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: "9.9.4"
+          gradle-version: 9.9.4
 
-      - name: Prepare keystore
+      - name: Prepare signing keystore
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::KEYSTORE_B64 secret not set; falling back to ephemeral debug keystore"
           fi
 
-      - name: Build APK
+      - name: Build Release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          gradle :app:assembleRelease --no-daemon --build-cache --stacktrace
-          APK_FILE=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
-          cp "$APK_FILE" "$RUNNER_TEMP/sevensins.apk"
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          cp "$APK" "$RUNNER_TEMP/sevensins.apk"
+          ls -lh "$RUNNER_TEMP/sevensins.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
+          name: sevensins
           path: ${{ runner.temp }}/sevensins.apk
           archive: false
-          if-no-files-found: error

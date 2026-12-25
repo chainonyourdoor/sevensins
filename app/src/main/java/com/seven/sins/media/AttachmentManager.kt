@@ -5,19 +5,21 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import com.seven.sins.engine.AttachmentKind
-import com.seven.sins.engine.AttachmentMeta
-import com.seven.sins.engine.DirEntry
-import com.seven.sins.engine.FilePreviewData
-import com.seven.sins.runtime.RuntimePaths
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
 
-class AttachmentManager(
-    private val context: Context,
-    private val paths: RuntimePaths
-) {
+data class StagedLocalFile(
+    val file: File,
+    val displayName: String,
+    val mimeType: String,
+    val kind: AttachmentKind
+)
+
+class AttachmentManager(private val context: Context) {
+    private val stagingDir = File(context.cacheDir, "staged_uploads")
+
     companion object {
         fun formatBytes(bytes: Long): String = when {
             bytes < 1024 -> "$bytes B"
@@ -54,7 +56,7 @@ class AttachmentManager(
                 "pdf" -> "application/pdf"
                 "json" -> "application/json"
                 "md" -> "text/markdown"
-                "txt", "log", "sh", "kt", "java", "py", "ts", "js", "c", "h", "cpp" -> "text/plain"
+                "txt", "log", "sh", "kt", "java", "py", "rs", "ts", "js", "c", "h", "cpp" -> "text/plain"
                 else -> "application/octet-stream"
             }
         }
@@ -67,26 +69,8 @@ class AttachmentManager(
         return uri to file
     }
 
-    fun importCameraFile(file: File): AttachmentMeta? {
-        if (!file.isFile || file.length() <= 0L) return null
-        paths.uploadsDir.mkdirs()
-        val id = UUID.randomUUID().toString().take(8)
-        val savedName = "${System.currentTimeMillis()}-$id-camera.jpg"
-        val dest = File(paths.uploadsDir, savedName)
-        file.copyTo(dest, overwrite = true)
-        file.delete()
-        return AttachmentMeta(
-            id = id,
-            name = "Camera Photo.jpg",
-            savedName = savedName,
-            path = dest.absolutePath,
-            mimeType = "image/jpeg",
-            size = dest.length(),
-            kind = AttachmentKind.IMAGE
-        )
-    }
-
-    fun importUri(uri: Uri): AttachmentMeta? {
+    fun stageUri(uri: Uri): StagedLocalFile? {
+        var dest: File? = null
         return try {
             val cr = context.contentResolver
             var displayName = "attachment"
@@ -99,142 +83,33 @@ class AttachmentManager(
             val mime = cr.getType(uri) ?: guessMime(displayName)
             val safe = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80).ifBlank { "file" }
             val id = UUID.randomUUID().toString().take(8)
-            val savedName = "${System.currentTimeMillis()}-$id-$safe"
-            paths.uploadsDir.mkdirs()
-            val dest = File(paths.uploadsDir, savedName)
-
+            stagingDir.mkdirs()
+            dest = File(stagingDir, "${System.currentTimeMillis()}-$id-$safe")
             cr.openInputStream(uri)?.use { input ->
                 FileOutputStream(dest).use { output ->
                     input.copyTo(output, 65536)
                 }
-            } ?: return null
-
-            AttachmentMeta(
-                id = id,
-                name = displayName,
-                savedName = savedName,
-                path = dest.absolutePath,
+            } ?: run {
+                dest.delete()
+                return null
+            }
+            StagedLocalFile(
+                file = dest,
+                displayName = displayName,
                 mimeType = mime,
-                size = dest.length(),
                 kind = classifyKind(mime, displayName)
             )
         } catch (_: Throwable) {
+            dest?.delete()
             null
         }
     }
 
-    fun listDirectory(dirPath: String): Pair<List<DirEntry>, String?> {
-        val dir = File(dirPath)
-        if (!dir.isDirectory) return emptyList<DirEntry>() to null
-        val children = dir.listFiles()
-            ?.filter { it.isDirectory && !it.name.startsWith(".") }
-            ?.sortedBy { it.name.lowercase(Locale.US) }
-            ?.map { DirEntry(name = it.name, path = it.absolutePath, isDir = true) }
-            ?: emptyList()
-        val parent = dir.parentFile?.takeIf { it.canRead() }?.absolutePath
-        return children to parent
+    fun formatDisplayPath(raw: String): String = when {
+        raw == "/storage/emulated/0" -> "/sdcard"
+        raw.startsWith("/storage/emulated/0/") -> "/sdcard/${raw.removePrefix("/storage/emulated/0/")}"
+        raw == "/root" -> "~"
+        raw.startsWith("/root/") -> "~/${raw.removePrefix("/root/")}"
+        else -> raw
     }
-
-    fun getWorkspacePresets(): List<DirEntry> {
-        val candidates = listOf(
-            DirEntry("Home (~)", paths.homeDir.absolutePath),
-            DirEntry("/sdcard", "/storage/emulated/0"),
-            DirEntry("Download", "/storage/emulated/0/Download"),
-            DirEntry("Projects", "/storage/emulated/0/Projects"),
-            DirEntry("Workspace", "/storage/emulated/0/Workspace"),
-            DirEntry("Documents", "/storage/emulated/0/Documents")
-        )
-        return candidates.filter { File(it.path).isDirectory }
-    }
-
-    fun formatDisplayPath(raw: String): String {
-        val homeCanonical = paths.homeDir.absolutePath
-        return when {
-            raw == homeCanonical -> "~"
-            raw.startsWith("$homeCanonical/") -> "~/${raw.removePrefix("$homeCanonical/")}"
-            raw == "/data/data/com.termux/files/home" -> "~"
-            raw.startsWith("/data/data/com.termux/files/home/") -> "~/${raw.removePrefix("/data/data/com.termux/files/home/")}"
-            raw.matches(Regex("^/data/(?:data|user/\\d+)/com\\.seven\\.sins/app_hm$")) -> "~"
-            raw.contains("/com.seven.sins/app_hm/") -> "~/" + raw.substringAfter("/com.seven.sins/app_hm/")
-            raw == "/storage/emulated/0" -> "/sdcard"
-            raw.startsWith("/storage/emulated/0/") -> "/sdcard/${raw.removePrefix("/storage/emulated/0/")}"
-            else -> raw
-        }
-    }
-
-    fun readFilePreview(path: String): FilePreviewData {
-        val cleanPath = path.removePrefix("file://").substringBefore('#')
-        val file = File(cleanPath)
-        if (!file.exists()) {
-            return FilePreviewData(
-                path = cleanPath,
-                name = file.name,
-                kind = AttachmentKind.FILE,
-                size = 0L,
-                error = "File not found: $cleanPath"
-            )
-        }
-        if (file.isDirectory) {
-            return FilePreviewData(
-                path = cleanPath,
-                name = file.name,
-                kind = AttachmentKind.FILE,
-                size = 0L,
-                error = "Path is a directory."
-            )
-        }
-        val mime = guessMime(file.name)
-        val kind = classifyKind(mime, file.name)
-        if (kind == AttachmentKind.IMAGE || kind == AttachmentKind.VIDEO || kind == AttachmentKind.AUDIO) {
-            return FilePreviewData(
-                path = cleanPath,
-                name = file.name,
-                kind = kind,
-                size = file.length()
-            )
-        }
-        val maxBytes = 256 * 1024
-        return try {
-            val buf = ByteArray(maxBytes)
-            val total = file.inputStream().use { ins ->
-                var off = 0
-                while (off < maxBytes) {
-                    val n = ins.read(buf, off, maxBytes - off)
-                    if (n <= 0) break
-                    off += n
-                }
-                off
-            }
-            FilePreviewData(
-                path = cleanPath,
-                name = file.name,
-                kind = kind,
-                size = file.length(),
-                content = String(buf, 0, total, Charsets.UTF_8),
-                truncated = file.length() > maxBytes
-            )
-        } catch (t: Throwable) {
-            FilePreviewData(
-                path = cleanPath,
-                name = file.name,
-                kind = kind,
-                size = file.length(),
-                error = t.message ?: "Failed to read file"
-            )
-        }
-    }
-
-    fun clearUploadsCache(): Long {
-        var freed = 0L
-        paths.uploadsDir.listFiles()?.forEach { f ->
-            if (f.isFile) {
-                freed += f.length()
-                f.delete()
-            }
-        }
-        return freed
-    }
-
-    fun uploadsSizeBytes(): Long =
-        paths.uploadsDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
 }

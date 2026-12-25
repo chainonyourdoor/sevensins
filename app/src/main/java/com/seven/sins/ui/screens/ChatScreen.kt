@@ -7,6 +7,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,11 +31,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
@@ -43,8 +44,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
@@ -56,10 +55,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,18 +74,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.seven.sins.engine.AgentKind
 import com.seven.sins.engine.AppLang
 import com.seven.sins.engine.AttachmentKind
 import com.seven.sins.engine.AttachmentMeta
 import com.seven.sins.engine.ColorPalette
+import com.seven.sins.engine.ContainerRuntimeState
+import com.seven.sins.engine.CustomProvider
 import com.seven.sins.engine.DirEntry
-import com.seven.sins.engine.EngineMode
+import com.seven.sins.engine.DroidspacesStatus
 import com.seven.sins.engine.EngineUiState
 import com.seven.sins.engine.FilePreviewData
 import com.seven.sins.engine.FontChoice
-import com.seven.sins.engine.KnowledgeState
 import com.seven.sins.engine.MemoryState
 import com.seven.sins.engine.MessageRole
+import com.seven.sins.engine.ProviderApiMode
+import com.seven.sins.engine.ProviderTestResult
 import com.seven.sins.engine.QuotaState
 import com.seven.sins.engine.SessionSummary
 import com.seven.sins.engine.ThemeMode
@@ -93,21 +101,22 @@ import com.seven.sins.ui.components.ClaudeSparkMark
 import com.seven.sins.ui.components.LiveActivityIndicator
 import com.seven.sins.ui.components.PermissionApprovalCard
 import com.seven.sins.ui.components.UserMessageBubble
-import com.seven.sins.ui.sheets.AccountsBottomSheet
 import com.seven.sins.ui.sheets.AttachBottomSheet
+import com.seven.sins.ui.sheets.ContainerToolsBottomSheet
 import com.seven.sins.ui.sheets.FilePreviewDialog
 import com.seven.sins.ui.sheets.ImageLightboxDialog
 import com.seven.sins.ui.sheets.MemoryBottomSheet
 import com.seven.sins.ui.sheets.ModelConfigBottomSheet
+import com.seven.sins.ui.sheets.ProvidersBottomSheet
 import com.seven.sins.ui.sheets.QuotaBottomSheet
-import com.seven.sins.runtime.RuntimeInstallState
-import com.seven.sins.ui.sheets.RuntimeManagerBottomSheet
 import com.seven.sins.ui.sheets.SettingsBottomSheet
 import com.seven.sins.ui.sheets.WorkspaceBottomSheet
 import com.seven.sins.ui.theme.JetBrainsMonoFamily
 import com.seven.sins.ui.theme.LocalAppFontFamily
 import com.seven.sins.ui.theme.LocalClaudeColors
 import com.seven.sins.ui.theme.UiStrings
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -115,29 +124,35 @@ import kotlinx.coroutines.launch
 fun ClaudeChatScreen(
     state: EngineUiState,
     prefs: UserPrefs,
+    dsStatus: DroidspacesStatus,
+    runtimeState: ContainerRuntimeState,
+    providers: List<CustomProvider>,
     quota: QuotaState,
     memoryState: MemoryState,
-    knowledgeState: KnowledgeState,
-    installState: RuntimeInstallState,
     sessionLoading: Boolean,
     uploadsBytes: Long,
     hasAllFilesAccess: Boolean,
     pendingAttachments: List<AttachmentMeta>,
     voiceState: VoiceRecordState,
     strings: UiStrings,
-    snackbarHostState: SnackbarHostState,
     loadDir: suspend (String) -> Triple<List<DirEntry>, String?, List<DirEntry>>,
     formatPath: (String) -> String,
-    formatBytes: (Long) -> String,
     loadFilePreview: suspend (String) -> FilePreviewData,
+    onSelectAgent: (AgentKind) -> Unit,
+    onRefreshDroidspaces: () -> Unit,
+    onSelectContainer: (String) -> Unit,
+    onConnectContainer: (String) -> Unit,
+    onStartContainer: (String) -> Unit,
+    onStopContainer: (String) -> Unit,
     onRefreshRuntimeStatus: () -> Unit,
-    onInstallCore: () -> Unit,
-    onRemoveCore: () -> Unit,
-    onInstallBase: (Boolean) -> Unit,
-    onRemoveBase: () -> Unit,
-    onInstallPackages: (List<String>) -> Unit,
-    onUpgradePackages: () -> Unit,
-    onCancelRuntimeTask: () -> Unit,
+    onCheckRuntimeUpdates: () -> Unit,
+    onInstallRuntimeComponent: (String) -> Unit,
+    onUpdateAllRuntime: () -> Unit,
+    onInstallCustomApt: (List<String>) -> Unit,
+    onSaveProvider: (String?, String, ProviderApiMode, String, String, List<String>, String, Boolean, Boolean) -> Unit,
+    onDeleteProvider: (String) -> Unit,
+    onActivateProvider: (String) -> Unit,
+    onTestProvider: suspend (String) -> ProviderTestResult,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     onNewChat: () -> Unit,
@@ -147,23 +162,17 @@ fun ClaudeChatScreen(
     onSelectConfig: (String, String) -> Unit,
     onResolvePermission: (String, String, Boolean) -> Unit,
     onSelectWorkspace: (String) -> Unit,
-    onRefreshQuota: (Boolean) -> Unit,
+    onRefreshQuota: () -> Unit,
     onSwitchAccount: (String) -> Unit,
     onLoginAccount: (String) -> Unit,
     onLogoutAccount: (String) -> Unit,
-    onImportBackup: () -> Unit,
-    onExportBackup: () -> Unit,
     onToggleMemory: (Boolean) -> Unit,
     onAddMemory: (String) -> Unit,
     onDeleteMemory: (String) -> Unit,
     onClearMemories: () -> Unit,
     onUpdateDisplayPrefs: (ThemeMode, AppLang, FontChoice, Boolean, ColorPalette) -> Unit,
-    onSwitchEngineMode: (EngineMode, String) -> Unit,
-    onRetryBridge: () -> Unit,
+    onUpdateDaemonUrlOverride: (String) -> Unit,
     onToggleAutoApprove: (Boolean) -> Unit,
-    onSyncKnowledgeFromTermux: () -> Unit,
-    onImportKnowledgeZip: () -> Unit,
-    onExportKnowledgeZip: () -> Unit,
     onRequestStorageAccess: () -> Unit,
     onClearUploads: () -> Unit,
     onRestartEngine: () -> Unit,
@@ -198,21 +207,44 @@ fun ClaudeChatScreen(
     val anyOverlayOpen = showAttachSheet || showModelSheet || showQuotaSheet ||
         showWorkspaceSheet || showAccountsSheet || showSettingsSheet ||
         showRuntimeSheet || showMemorySheet || activeFilePreview != null || activeLightbox != null
+    val focusSink = remember { FocusRequester() }
+    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
+    val isDrawerOpen = drawerState.targetValue == DrawerValue.Open
+
+    fun dismissInputFocus() {
+        val focusedSink = runCatching {
+            focusSink.requestFocus()
+            true
+        }.getOrDefault(false)
+        if (!focusedSink) {
+            focusManager.clearFocus(force = true)
+        }
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        dismissInputFocus()
+    }
 
     LaunchedEffect(anyOverlayOpen) {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
+        if (anyOverlayOpen) {
+            dismissInputFocus()
+        }
     }
 
-    LaunchedEffect(drawerState.currentValue, drawerState.targetValue) {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
+    LaunchedEffect(drawerState) {
+        snapshotFlow { drawerState.targetValue }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect {
+                dismissInputFocus()
+            }
     }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
+    LaunchedEffect(isUserDragging) {
+        if (isUserDragging) {
+            dismissInputFocus()
         }
     }
 
@@ -296,20 +328,19 @@ fun ClaudeChatScreen(
         )
     }
     if (showQuotaSheet) {
-        LaunchedEffect(Unit) { onRefreshQuota(false) }
+        LaunchedEffect(Unit) { onRefreshQuota() }
         QuotaBottomSheet(
             quota = quota,
             contextUsage = state.contextUsage,
             strings = strings,
             onDismiss = { showQuotaSheet = false },
-            onRefresh = { onRefreshQuota(true) }
+            onRefresh = { onRefreshQuota() }
         )
     }
     if (showWorkspaceSheet) {
         WorkspaceBottomSheet(
             initialPath = state.cwd,
             hasAllFilesAccess = hasAllFilesAccess,
-            isBridgeMode = state.engineMode == EngineMode.LOCAL_BRIDGE,
             loadDir = loadDir,
             formatPath = formatPath,
             strings = strings,
@@ -319,61 +350,63 @@ fun ClaudeChatScreen(
         )
     }
     if (showAccountsSheet) {
-        AccountsBottomSheet(
-            profiles = state.profiles,
-            isBridgeMode = state.engineMode == EngineMode.LOCAL_BRIDGE,
+        ProvidersBottomSheet(
+            providers = providers,
+            agyProfiles = state.profiles,
             strings = strings,
             onDismiss = { showAccountsSheet = false },
-            onSwitch = onSwitchAccount,
-            onLogin = onLoginAccount,
-            onLogout = onLogoutAccount,
-            onImportBackup = onImportBackup,
-            onExportBackup = onExportBackup
+            onSaveProvider = onSaveProvider,
+            onDeleteProvider = onDeleteProvider,
+            onActivateProvider = onActivateProvider,
+            onTestProvider = onTestProvider,
+            onSwitchAgyAccount = onSwitchAccount,
+            onLoginAgyAccount = onLoginAccount,
+            onLogoutAgyAccount = onLogoutAccount
         )
     }
     if (showSettingsSheet) {
         SettingsBottomSheet(
             prefs = prefs,
+            dsStatus = dsStatus,
+            runtimeState = runtimeState,
+            connected = state.connected,
+            providersCount = providers.size,
             autoApprove = state.autoApprove,
-            coreReady = installState.coreReady,
-            envReady = installState.envReady,
-            installBusy = installState.busy,
-            installStatus = installState.statusText,
-            agyVersion = installState.agyVersion,
-            knowledgeState = knowledgeState,
-            bridgeConnected = state.bridgeConnected,
             uploadsBytes = uploadsBytes,
             hasAllFilesAccess = hasAllFilesAccess,
             strings = strings,
             onDismiss = { showSettingsSheet = false },
-            onOpenRuntimeManager = {
+            onOpenContainerManager = {
                 onRefreshRuntimeStatus()
                 showRuntimeSheet = true
             },
+            onOpenProviders = {
+                showAccountsSheet = true
+            },
             onUpdatePrefs = onUpdateDisplayPrefs,
-            onSwitchEngineMode = onSwitchEngineMode,
+            onUpdateDaemonUrlOverride = onUpdateDaemonUrlOverride,
             onToggleAutoApprove = onToggleAutoApprove,
-            onSyncKnowledgeFromTermux = onSyncKnowledgeFromTermux,
-            onImportKnowledgeZip = onImportKnowledgeZip,
-            onExportKnowledgeZip = onExportKnowledgeZip,
             onRequestStorageAccess = onRequestStorageAccess,
             onClearUploads = onClearUploads,
             onRestartEngine = onRestartEngine
         )
     }
     if (showRuntimeSheet) {
-        RuntimeManagerBottomSheet(
-            installState = installState,
+        ContainerToolsBottomSheet(
+            dsStatus = dsStatus,
+            runtimeState = runtimeState,
+            connected = state.connected,
             strings = strings,
-            formatBytes = formatBytes,
             onDismiss = { showRuntimeSheet = false },
-            onInstallCore = onInstallCore,
-            onRemoveCore = onRemoveCore,
-            onInstallBase = onInstallBase,
-            onRemoveBase = onRemoveBase,
-            onInstallPackages = onInstallPackages,
-            onUpgradePackages = onUpgradePackages,
-            onCancelTask = onCancelRuntimeTask
+            onRefreshDroidspaces = onRefreshDroidspaces,
+            onSelectContainer = onSelectContainer,
+            onConnectContainer = onConnectContainer,
+            onStartContainer = onStartContainer,
+            onStopContainer = onStopContainer,
+            onCheckUpdates = onCheckRuntimeUpdates,
+            onInstallComponent = onInstallRuntimeComponent,
+            onUpdateAll = onUpdateAllRuntime,
+            onInstallCustomApt = onInstallCustomApt
         )
     }
     if (showMemorySheet) {
@@ -394,48 +427,73 @@ fun ClaudeChatScreen(
         ImageLightboxDialog(path = path, title = title, onDismiss = { activeLightbox = null })
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        scrimColor = colors.scrim,
-        drawerContent = {
-            ClaudeDrawerContent(
-                state = state,
-                memoryCount = memoryState.items.size,
-                strings = strings,
-                formatPath = formatPath,
-                onNewChat = {
-                    scope.launch { drawerState.close() }
-                    onNewChat()
-                },
-                onSelectSession = { s ->
-                    scope.launch { drawerState.close() }
-                    onSelectSession(s)
-                },
-                onDeleteSession = onDeleteSession,
-                onRefreshSessions = { onRefreshSessions(true) },
-                onOpenWorkspace = {
-                    scope.launch { drawerState.close() }
-                    showWorkspaceSheet = true
-                },
-                onOpenMemory = {
-                    scope.launch { drawerState.close() }
-                    showMemorySheet = true
-                },
-                onOpenQuota = {
-                    scope.launch { drawerState.close() }
-                    showQuotaSheet = true
-                },
-                onOpenAccounts = {
-                    scope.launch { drawerState.close() }
-                    showAccountsSheet = true
-                },
-                onOpenSettings = {
-                    scope.launch { drawerState.close() }
-                    showSettingsSheet = true
-                }
-            )
-        }
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .size(0.dp)
+                .focusRequester(focusSink)
+                .focusProperties { canFocus = true }
+                .focusTarget()
+        )
+
+        val updatableCount = runtimeState.components.count { it.installed && it.updateAvailable }
+
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            scrimColor = colors.scrim,
+            drawerContent = {
+                ClaudeDrawerContent(
+                    state = state,
+                    containerName = dsStatus.selectedContainer.ifBlank { prefs.selectedContainer },
+                    providersCount = providers.size,
+                    updatableCount = updatableCount,
+                    isDrawerOpen = isDrawerOpen,
+                    memoryCount = memoryState.items.size,
+                    strings = strings,
+                    formatPath = formatPath,
+                    onSelectAgent = { agent ->
+                        scope.launch { drawerState.close() }
+                        onSelectAgent(agent)
+                    },
+                    onClearSearchFocus = { dismissInputFocus() },
+                    onNewChat = {
+                        scope.launch { drawerState.close() }
+                        onNewChat()
+                    },
+                    onSelectSession = { s ->
+                        scope.launch { drawerState.close() }
+                        onSelectSession(s)
+                    },
+                    onDeleteSession = onDeleteSession,
+                    onRefreshSessions = { onRefreshSessions(true) },
+                    onOpenWorkspace = {
+                        scope.launch { drawerState.close() }
+                        showWorkspaceSheet = true
+                    },
+                    onOpenMemory = {
+                        scope.launch { drawerState.close() }
+                        showMemorySheet = true
+                    },
+                    onOpenQuota = {
+                        scope.launch { drawerState.close() }
+                        showQuotaSheet = true
+                    },
+                    onOpenProviders = {
+                        scope.launch { drawerState.close() }
+                        showAccountsSheet = true
+                    },
+                    onOpenContainerTools = {
+                        scope.launch { drawerState.close() }
+                        onRefreshRuntimeStatus()
+                        showRuntimeSheet = true
+                    },
+                    onOpenSettings = {
+                        scope.launch { drawerState.close() }
+                        showSettingsSheet = true
+                    }
+                )
+            }
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -457,7 +515,7 @@ fun ClaudeChatScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = {
-                        focusManager.clearFocus()
+                        dismissInputFocus()
                         scope.launch {
                             onRefreshSessions(false)
                             drawerState.open()
@@ -491,7 +549,7 @@ fun ClaudeChatScreen(
 
                     if (state.messages.isEmpty()) {
                         IconButton(onClick = {
-                            focusManager.clearFocus()
+                            dismissInputFocus()
                             showMemorySheet = true
                         }) {
                             Icon(
@@ -507,7 +565,7 @@ fun ClaudeChatScreen(
                         }
                     } else {
                         IconButton(onClick = {
-                            focusManager.clearFocus()
+                            dismissInputFocus()
                             onNewChat()
                         }) {
                             Icon(
@@ -531,13 +589,13 @@ fun ClaudeChatScreen(
                     )
                 }
 
-                if (state.engineMode == EngineMode.STANDALONE && (!installState.coreReady || installState.busy)) {
+                if (!state.connected || !state.agentInstalled || dsStatus.busy || runtimeState.busy) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 4.dp)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(colors.heroContainer)
+                            .background(if (dsStatus.busy || runtimeState.busy) colors.heroContainer else colors.bgSurface)
                             .clickable {
                                 onRefreshRuntimeStatus()
                                 showRuntimeSheet = true
@@ -546,82 +604,32 @@ fun ClaudeChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (installState.busy) {
-                                    installState.statusText.ifBlank {
-                                        if (strings.isId) "Mengunduh runtime…" else "Downloading runtime…"
-                                    }
-                                } else {
-                                    if (strings.isId) "Runtime belum terinstall" else "Runtime not installed"
-                                },
-                                fontFamily = appFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp,
-                                color = colors.onHeroContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (installState.busy) {
-                                    if (strings.isId) "Ketuk untuk melihat progres" else "Tap to view progress"
-                                } else {
-                                    if (strings.isId) "Download Antigravity Core & Linux Base di Runtime & Paket"
-                                    else "Download Antigravity Core & Linux Base in Runtime & Packages"
-                                },
-                                fontFamily = appFont,
-                                fontSize = 11.sp,
-                                color = colors.onHeroContainer.copy(alpha = 0.80f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = if (installState.busy) {
-                                if (strings.isId) "Progres" else "Progress"
-                            } else {
-                                if (strings.isId) "Setup" else "Setup"
-                            },
-                            fontFamily = appFont,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.5.sp,
-                            color = colors.onAccent,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(colors.accent)
-                                .padding(horizontal = 11.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-
-                // Offline Termux Bridge banner (borderless M3 Expressive tonal card)
-                if (state.engineMode == EngineMode.LOCAL_BRIDGE && !state.bridgeConnected) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(colors.bgSurface)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
                         Icon(
-                            imageVector = Icons.Outlined.CloudOff,
+                            imageVector = if (state.connected) Icons.Outlined.Dns else Icons.Outlined.CloudOff,
                             contentDescription = null,
-                            tint = colors.warning,
+                            tint = if (state.connected) colors.accent else colors.warning,
                             modifier = Modifier.size(19.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = strings.bridgeOfflineBannerTitle,
+                                text = when {
+                                    dsStatus.busy -> dsStatus.statusMessage.ifBlank { "Connecting Droidspaces..." }
+                                    runtimeState.busy -> runtimeState.statusMessage.ifBlank { "Installing..." }
+                                    !state.connected -> if (strings.isId) "Container Droidspaces belum terhubung" else "Droidspaces container offline"
+                                    else -> if (strings.isId) "${state.activeAgent.displayName} belum terpasang" else "${state.activeAgent.displayName} not installed"
+                                },
                                 fontFamily = appFont,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.5.sp,
-                                color = colors.textPrimary
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = strings.bridgeOfflineBannerHint,
+                                text = when {
+                                    !state.connected -> dsStatus.error ?: if (strings.isId) "Ketuk Setup untuk deploy & konek sevensinsd" else "Tap Setup to deploy & connect sevensinsd"
+                                    else -> if (strings.isId) "Install dari menu Container, Agent & Tools" else "Install from Container, Agents & Tools"
+                                },
                                 fontFamily = appFont,
                                 fontSize = 11.sp,
                                 color = colors.textSecondary,
@@ -630,7 +638,11 @@ fun ClaudeChatScreen(
                             )
                         }
                         Text(
-                            text = strings.retryConnect,
+                            text = if (!state.connected && !dsStatus.busy) {
+                                if (strings.isId) "Konek" else "Connect"
+                            } else {
+                                "Setup"
+                            },
                             fontFamily = appFont,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.5.sp,
@@ -638,20 +650,15 @@ fun ClaudeChatScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(colors.accent)
-                                .clickable { onRetryBridge() }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                        Text(
-                            text = strings.switchToStandalone,
-                            fontFamily = appFont,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.5.sp,
-                            color = colors.textPrimary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(colors.bgElevated)
-                                .clickable { onSwitchEngineMode(EngineMode.STANDALONE, prefs.localServerUrl) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .clickable {
+                                    if (!state.connected && !dsStatus.busy) {
+                                        onConnectContainer(dsStatus.selectedContainer.ifBlank { prefs.selectedContainer })
+                                    } else {
+                                        onRefreshRuntimeStatus()
+                                        showRuntimeSheet = true
+                                    }
+                                }
+                                .padding(horizontal = 11.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -664,8 +671,7 @@ fun ClaudeChatScreen(
                                 .fillMaxSize()
                                 .pointerInput(Unit) {
                                     detectTapGestures(onTap = {
-                                        focusManager.clearFocus(force = true)
-                                        keyboardController?.hide()
+                                        dismissInputFocus()
                                     })
                                 }
                                 .padding(horizontal = 24.dp),
@@ -689,7 +695,32 @@ fun ClaudeChatScreen(
                             )
                             Spacer(Modifier.height(12.dp))
 
-                            // Borderless M3 tonal workspace + tier pill
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AgentKind.entries.forEach { agent ->
+                                    val selected = state.activeAgent == agent
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (selected) colors.accent else colors.bgSurface)
+                                            .clickable { onSelectAgent(agent) }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(
+                                            text = agent.displayName,
+                                            fontFamily = appFont,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            fontSize = 12.5.sp,
+                                            color = if (selected) colors.onAccent else colors.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
@@ -699,28 +730,16 @@ fun ClaudeChatScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                if (state.engineMode == EngineMode.LOCAL_BRIDGE) {
-                                    Text(
-                                        text = if (state.bridgeConnected) "Termux Live" else "Termux Offline",
-                                        fontFamily = appFont,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 12.sp,
-                                        color = if (state.bridgeConnected) colors.accent else colors.warning
-                                    )
-                                    Text("·", color = colors.textTertiary, fontSize = 12.sp)
-                                }
-                                if (state.tierName.isNotBlank()) {
-                                    Text(
-                                        text = state.tierName,
-                                        fontFamily = appFont,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 12.sp,
-                                        color = colors.accent
-                                    )
-                                    Text("·", color = colors.textTertiary, fontSize = 12.sp)
-                                }
                                 Text(
-                                    text = formatPath(state.cwd),
+                                    text = if (state.connected) dsStatus.selectedContainer.ifBlank { prefs.selectedContainer } else "Offline",
+                                    fontFamily = appFont,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = if (state.connected) colors.accent else colors.warning
+                                )
+                                Text("·", color = colors.textTertiary, fontSize = 12.sp)
+                                Text(
+                                    text = formatPath(state.cwd.ifBlank { "/sdcard" }),
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 12.sp,
                                     color = colors.textSecondary,
@@ -731,22 +750,22 @@ fun ClaudeChatScreen(
 
                             Spacer(Modifier.height(22.dp))
 
-                            // Unified calm M3 Expressive monochrome chips (zero rainbow icons)
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                WelcomeQuickChip(Icons.Outlined.Image, colors.accent, strings.mediaChip) {
-                                    onPickPhotoVideo()
+                                WelcomeQuickChip(Icons.Outlined.Key, colors.accent, "Providers") {
+                                    showAccountsSheet = true
+                                }
+                                WelcomeQuickChip(Icons.Outlined.Dns, colors.accent, "Container") {
+                                    onRefreshRuntimeStatus()
+                                    showRuntimeSheet = true
                                 }
                                 WelcomeQuickChip(Icons.Outlined.History, colors.accent, strings.historyChip) {
                                     scope.launch {
                                         onRefreshSessions(false)
                                         drawerState.open()
                                     }
-                                }
-                                WelcomeQuickChip(Icons.Outlined.DonutLarge, colors.accent, strings.quotaChip) {
-                                    showQuotaSheet = true
                                 }
                                 WelcomeQuickChip(Icons.Outlined.FolderOpen, colors.accent, strings.folderChip) {
                                     showWorkspaceSheet = true
@@ -891,29 +910,7 @@ fun ClaudeChatScreen(
                     onStop = onStop
                 )
             }
-
-            // Sleek floating pill toast
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp, start = 20.dp, end = 20.dp)
-            ) { data ->
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = colors.bgElevated,
-                    shadowElevation = 4.dp
-                ) {
-                    Text(
-                        text = data.visuals.message,
-                        fontFamily = appFont,
-                        fontSize = 13.5.sp,
-                        color = colors.textPrimary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                    )
-                }
-            }
+        }
         }
     }
 }

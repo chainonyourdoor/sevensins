@@ -14,8 +14,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,15 +34,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Login
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Image
@@ -55,17 +51,15 @@ import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.Style
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TaskAlt
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,6 +70,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -102,17 +97,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import com.seven.sins.engine.AccountProfile
 import com.seven.sins.engine.AppLang
 import com.seven.sins.engine.AttachmentKind
 import com.seven.sins.engine.ColorPalette
 import com.seven.sins.engine.ConfigOptionGroup
+import com.seven.sins.engine.ContainerRuntimeState
 import com.seven.sins.engine.ContextUsage
 import com.seven.sins.engine.DirEntry
-import com.seven.sins.engine.EngineMode
+import com.seven.sins.engine.DroidspacesStatus
 import com.seven.sins.engine.FilePreviewData
 import com.seven.sins.engine.FontChoice
-import com.seven.sins.engine.KnowledgeState
 import com.seven.sins.engine.MemoryState
 import com.seven.sins.engine.QuotaRow
 import com.seven.sins.engine.QuotaState
@@ -681,7 +675,6 @@ private fun formatResetCountdown(iso: String?, isId: Boolean): String? {
 fun WorkspaceBottomSheet(
     initialPath: String,
     hasAllFilesAccess: Boolean,
-    isBridgeMode: Boolean = false,
     loadDir: suspend (String) -> Triple<List<DirEntry>, String?, List<DirEntry>>,
     formatPath: (String) -> String,
     strings: UiStrings,
@@ -698,10 +691,10 @@ fun WorkspaceBottomSheet(
     var presets by remember { mutableStateOf<List<DirEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(currentPath) {
+    LaunchedEffect(currentPath, hasAllFilesAccess) {
         loading = true
         val (d, p, pr) = loadDir(currentPath)
-        dirs = d
+        dirs = d.filter { it.isDir }
         parent = p
         if (pr.isNotEmpty()) presets = pr
         loading = false
@@ -748,7 +741,7 @@ fun WorkspaceBottomSheet(
                 }
             }
 
-            if (!isBridgeMode && !hasAllFilesAccess) {
+            if (!hasAllFilesAccess) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -896,233 +889,6 @@ fun WorkspaceBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AccountsBottomSheet(
-    profiles: List<AccountProfile>,
-    isBridgeMode: Boolean = false,
-    strings: UiStrings,
-    onDismiss: () -> Unit,
-    onSwitch: (String) -> Unit,
-    onLogin: (String) -> Unit,
-    onLogout: (String) -> Unit,
-    onImportBackup: () -> Unit,
-    onExportBackup: () -> Unit
-) {
-    val colors = LocalClaudeColors.current
-    val appFont = LocalAppFontFamily.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val activeProfile = profiles.firstOrNull { it.active }
-    val signedInCount = profiles.count { it.signedIn }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.bgPrimary,
-        contentColor = colors.textPrimary,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.borderDefault) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = strings.accounts,
-                fontFamily = appFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 22.sp,
-                color = colors.textPrimary
-            )
-
-            // BakaSU-style Hero Status Card
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(colors.heroContainer)
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Icon(
-                    imageVector = if (activeProfile?.signedIn == true) Icons.Outlined.TaskAlt else Icons.AutoMirrored.Outlined.Login,
-                    contentDescription = null,
-                    tint = colors.onHeroContainer,
-                    modifier = Modifier.size(24.dp)
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = activeProfile?.email?.substringBefore("@")
-                                ?: if (strings.isId) "Belum Login" else "Not Signed In",
-                            fontFamily = appFont,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp,
-                            color = colors.onHeroContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isBridgeMode) "TERMUX" else "STANDALONE",
-                            fontFamily = appFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            color = colors.onAccent,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(colors.accent)
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                    Text(
-                        text = if (isBridgeMode) {
-                            if (strings.isId) "Tersinkron dengan agy-web · $signedInCount/${profiles.size} slot aktif"
-                            else "Synced with agy-web · $signedInCount/${profiles.size} slots signed in"
-                        } else {
-                            if (strings.isId) "Berbagi 1 riwayat chat · $signedInCount/${profiles.size} slot tersimpan"
-                            else "Shared chat history · $signedInCount/${profiles.size} slots saved"
-                        },
-                        fontFamily = appFont,
-                        fontSize = 12.5.sp,
-                        color = colors.onHeroContainer.copy(alpha = 0.80f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            M3SectionLabel(if (strings.isId) "Slot Profil" else "Profile Slots")
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                profiles.forEachIndexed { idx, prof ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(m3SegmentedShape(idx, profiles.size))
-                            .background(if (prof.active) colors.bgElevated else colors.bgSurface)
-                            .clickable {
-                                if (prof.signedIn && !prof.active) {
-                                    onSwitch(prof.id)
-                                    onDismiss()
-                                } else if (!prof.signedIn) {
-                                    onLogin(prof.id)
-                                    onDismiss()
-                                }
-                            }
-                            .padding(horizontal = 15.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(if (prof.active) colors.accent else colors.bgHover),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = prof.id,
-                                fontFamily = appFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = if (prof.active) colors.onAccent else colors.textPrimary
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = prof.email ?: "${strings.profileLabel} ${prof.id}",
-                                fontFamily = appFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 14.5.sp,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = when {
-                                    prof.active -> strings.active
-                                    prof.signedIn -> if (strings.isId) "Tersimpan · Ketuk untuk pakai" else "Saved · Tap to switch"
-                                    else -> strings.notSignedIn
-                                },
-                                fontFamily = appFont,
-                                fontSize = 12.sp,
-                                color = if (prof.active) colors.accent else colors.textSecondary
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(colors.bgHover.copy(alpha = 0.7f))
-                                .clickable {
-                                    onLogin(prof.id)
-                                    onDismiss()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (prof.signedIn) Icons.Outlined.Key else Icons.AutoMirrored.Outlined.Login,
-                                contentDescription = strings.addAccount,
-                                tint = if (prof.signedIn) colors.textSecondary else colors.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (prof.signedIn && !isBridgeMode) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.bgHover.copy(alpha = 0.55f))
-                                    .clickable { onLogout(prof.id) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.Logout,
-                                    strings.logout,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!isBridgeMode) {
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TonalPillButton(
-                        icon = Icons.Outlined.FileUpload,
-                        label = "Import .zip",
-                        containerColor = colors.bgSurface,
-                        contentColor = colors.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    ) { onDismiss(); onImportBackup() }
-                    TonalPillButton(
-                        icon = Icons.Outlined.FileDownload,
-                        label = "Export .zip",
-                        containerColor = colors.bgSurface,
-                        contentColor = colors.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    ) { onDismiss(); onExportBackup() }
-                }
-            }
-        }
-    }
-}
-
 private fun paletteLabel(palette: ColorPalette): String = when (palette) {
     ColorPalette.PERIWINKLE -> "Periwinkle"
     ColorPalette.SAGE -> "Sage"
@@ -1139,29 +905,24 @@ private fun paletteSwatchColor(palette: ColorPalette): Color = when (palette) {
     ColorPalette.NEUTRAL -> Color(0xFFC4C4C4)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsBottomSheet(
     prefs: UserPrefs,
+    dsStatus: DroidspacesStatus,
+    runtimeState: ContainerRuntimeState,
+    connected: Boolean,
+    providersCount: Int,
     autoApprove: Boolean,
-    coreReady: Boolean,
-    envReady: Boolean,
-    installBusy: Boolean,
-    installStatus: String,
-    agyVersion: String,
-    knowledgeState: KnowledgeState,
-    bridgeConnected: Boolean,
     uploadsBytes: Long,
     hasAllFilesAccess: Boolean,
     strings: UiStrings,
     onDismiss: () -> Unit,
-    onOpenRuntimeManager: () -> Unit,
+    onOpenContainerManager: () -> Unit,
+    onOpenProviders: () -> Unit,
     onUpdatePrefs: (ThemeMode, AppLang, FontChoice, Boolean, ColorPalette) -> Unit,
-    onSwitchEngineMode: (EngineMode, String) -> Unit,
+    onUpdateDaemonUrlOverride: (String) -> Unit,
     onToggleAutoApprove: (Boolean) -> Unit,
-    onSyncKnowledgeFromTermux: () -> Unit,
-    onImportKnowledgeZip: () -> Unit,
-    onExportKnowledgeZip: () -> Unit,
     onRequestStorageAccess: () -> Unit,
     onClearUploads: () -> Unit,
     onRestartEngine: () -> Unit
@@ -1169,9 +930,13 @@ fun SettingsBottomSheet(
     val colors = LocalClaudeColors.current
     val appFont = LocalAppFontFamily.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var serverUrlDraft by remember(prefs.localServerUrl) { mutableStateOf(prefs.localServerUrl) }
-    val isBridge = prefs.engineMode == EngineMode.LOCAL_BRIDGE
+    var daemonUrlDraft by remember(prefs.daemonUrlOverride) {
+        mutableStateOf(prefs.daemonUrlOverride.ifBlank { dsStatus.daemonUrl })
+    }
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val installedAgents = runtimeState.components.count { it.kind == "agent" && it.installed }
+    val installedTools = runtimeState.components.count { it.kind != "agent" && it.installed }
+    val updatableCount = runtimeState.components.count { it.installed && it.updateAvailable }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1185,6 +950,7 @@ fun SettingsBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
@@ -1198,20 +964,23 @@ fun SettingsBottomSheet(
                 color = colors.textPrimary
             )
 
-            val statusOk = if (isBridge) bridgeConnected else coreReady
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(if (statusOk) colors.heroContainer else colors.bgSurface)
+                    .background(if (connected) colors.heroContainer else colors.bgSurface)
+                    .clickable {
+                        onDismiss()
+                        onOpenContainerManager()
+                    }
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Icon(
-                    imageVector = if (statusOk) Icons.Outlined.TaskAlt else Icons.Outlined.CloudOff,
+                    imageVector = if (connected) Icons.Outlined.TaskAlt else Icons.Outlined.CloudOff,
                     contentDescription = null,
-                    tint = if (statusOk) colors.onHeroContainer else colors.warning,
+                    tint = if (connected) colors.onHeroContainer else colors.warning,
                     modifier = Modifier.size(24.dp)
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1220,60 +989,81 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = when {
-                                !isBridge && coreReady -> if (strings.isId) "Aktif" else "Working"
-                                !isBridge && installBusy -> if (strings.isId) "Mengunduh" else "Downloading"
-                                !isBridge -> if (strings.isId) "Perlu Setup" else "Setup Required"
-                                bridgeConnected -> if (strings.isId) "Terhubung" else "Connected"
-                                else -> "Offline"
+                            text = if (connected) {
+                                if (strings.isId) "Terhubung" else "Connected"
+                            } else {
+                                if (strings.isId) "Belum Terhubung" else "Disconnected"
                             },
                             fontFamily = appFont,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 17.sp,
-                            color = if (statusOk) colors.onHeroContainer else colors.textPrimary
+                            color = if (connected) colors.onHeroContainer else colors.textPrimary
                         )
                         Text(
-                            text = if (isBridge) "TERMUX" else "STANDALONE",
+                            text = "DROIDSPACES",
                             fontFamily = appFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
-                            color = if (statusOk) colors.onAccent else colors.textPrimary,
+                            color = if (connected) colors.onAccent else colors.textPrimary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(7.dp))
-                                .background(if (statusOk) colors.accent else colors.bgHover)
+                                .background(if (connected) colors.accent else colors.bgHover)
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
                     Text(
-                        text = if (isBridge) {
-                            prefs.localServerUrl
-                        } else if (installBusy && installStatus.isNotBlank()) {
-                            installStatus
-                        } else if (!coreReady) {
-                            if (strings.isId) "Download runtime di menu Runtime & Paket di bawah"
-                            else "Download runtime in Runtime & Packages below"
+                        text = if (connected) {
+                            "${dsStatus.selectedContainer} · $installedAgents agents · $installedTools tools" +
+                                if (updatableCount > 0) " · $updatableCount updates" else ""
                         } else {
-                            val ver = agyVersion.ifBlank { "standalone" }
-                            val toolsPart = if (knowledgeState.toolsCount > 0) "${knowledgeState.toolsCount} tools" else if (envReady) "Linux ready" else "No Linux base"
-                            "agy $ver · $toolsPart · ${knowledgeState.skills.size} skills"
+                            dsStatus.error ?: if (strings.isId) "Ketuk untuk deploy & sambungkan container"
+                            else "Tap to deploy & connect container"
                         },
                         fontFamily = appFont,
                         fontSize = 12.5.sp,
-                        color = if (statusOk) colors.onHeroContainer.copy(alpha = 0.80f) else colors.textSecondary,
+                        color = if (connected) colors.onHeroContainer.copy(alpha = 0.80f) else colors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            // Section 1: Theme & Display (BakaSU Theme settings exact layout & monochrome icons)
+            M3SectionLabel(if (strings.isId) "Linux Container & Providers" else "Linux Container & Providers")
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                M3SegmentedActionRow(
+                    icon = Icons.Outlined.Dns,
+                    title = if (strings.isId) "Container, Agent & Tools" else "Container, Agents & Tools",
+                    subtitle = if (updatableCount > 0) {
+                        if (strings.isId) "$updatableCount update upstream tersedia" else "$updatableCount upstream update(s) available"
+                    } else {
+                        if (strings.isId) "Kelola Droidspaces, Hermes, OpenCode, agy & paket"
+                        else "Manage Droidspaces, Hermes, OpenCode, agy & packages"
+                    },
+                    shape = m3SegmentedShape(0, 2),
+                    onClick = {
+                        onDismiss()
+                        onOpenContainerManager()
+                    }
+                )
+                M3SegmentedActionRow(
+                    icon = Icons.Outlined.Key,
+                    title = if (strings.isId) "Custom Providers & API Keys" else "Custom Providers & API Keys",
+                    subtitle = if (strings.isId) "$providersCount provider custom · OpenAI/Anthropic + OAuth agy"
+                    else "$providersCount custom provider(s) · OpenAI/Anthropic + agy OAuth",
+                    shape = m3SegmentedShape(1, 2),
+                    onClick = {
+                        onDismiss()
+                        onOpenProviders()
+                    }
+                )
+            }
+
             M3SectionLabel(if (strings.isId) "Tampilan & Tema" else "Theme settings")
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 val themeCount = if (supportsDynamic) 5 else 4
                 var rowIdx = 0
 
-                // 0: App Language (Icons.Outlined.Translate)
                 M3SegmentedChoiceCard(
                     icon = Icons.Outlined.Translate,
                     title = strings.language,
@@ -1296,7 +1086,6 @@ fun SettingsBottomSheet(
                     }
                 )
 
-                // 1: Theme mode (Icons.Outlined.DarkMode)
                 M3SegmentedChoiceCard(
                     icon = Icons.Outlined.DarkMode,
                     title = strings.theme,
@@ -1319,7 +1108,6 @@ fun SettingsBottomSheet(
                     }
                 )
 
-                // 2: Dynamic colours (Android 12+ Monet) (Icons.Outlined.Palette + M3ExpressiveSwitch)
                 if (supportsDynamic) {
                     Row(
                         modifier = Modifier
@@ -1376,7 +1164,6 @@ fun SettingsBottomSheet(
                     }
                 }
 
-                // 3: Palette style (Icons.Outlined.Style — fanned swatches like BakaSU!)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1459,20 +1246,19 @@ fun SettingsBottomSheet(
                     }
                 }
 
-                // 4: Font (Icons.Outlined.FormatSize — tT icon like BakaSU!)
                 M3SegmentedChoiceCard(
                     icon = Icons.Outlined.FormatSize,
                     title = strings.bodyFont,
                     subtitle = when (prefs.fontChoice) {
                         FontChoice.SYSTEM -> if (strings.isId) "Font sistem" else "System default"
-                        FontChoice.ANTHROPIC_SANS -> "Anthropic Sans"
-                        FontChoice.ANTHROPIC_SERIF -> "Anthropic Serif"
+                        FontChoice.SANS -> "Sans"
+                        FontChoice.SERIF -> "Serif"
                     },
                     shape = m3SegmentedShape(rowIdx, themeCount),
                     options = listOf(
                         FontChoice.SYSTEM to if (strings.isId) "Sistem" else "System",
-                        FontChoice.ANTHROPIC_SANS to "Sans",
-                        FontChoice.ANTHROPIC_SERIF to "Serif"
+                        FontChoice.SANS to "Sans",
+                        FontChoice.SERIF to "Serif"
                     ),
                     selected = prefs.fontChoice,
                     onSelect = { font ->
@@ -1483,114 +1269,13 @@ fun SettingsBottomSheet(
                 )
             }
 
-            // Section 2: Engine & Behaviour
-            M3SectionLabel(if (strings.isId) "Engine & Perilaku" else "Engine & Behaviour")
+            M3SectionLabel(if (strings.isId) "Perilaku & Daemon" else "Behaviour & Daemon")
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val engineRows = if (isBridge) 3 else 2
-                var eIdx = 0
-
-                M3SegmentedChoiceCard(
-                    icon = Icons.Outlined.Tune,
-                    title = strings.engineModeTitle,
-                    subtitle = if (isBridge) strings.modeLocalBridge else strings.modeStandalone,
-                    shape = m3SegmentedShape(eIdx++, engineRows),
-                    options = listOf(
-                        EngineMode.STANDALONE to strings.modeStandalone,
-                        EngineMode.LOCAL_BRIDGE to strings.modeLocalBridge
-                    ),
-                    selected = prefs.engineMode,
-                    onSelect = { targetMode ->
-                        if (targetMode != prefs.engineMode) {
-                            onDismiss()
-                            onSwitchEngineMode(targetMode, serverUrlDraft)
-                        }
-                    }
-                )
-
-                if (isBridge) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(m3SegmentedShape(eIdx++, engineRows))
-                            .background(colors.bgSurface)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.Link,
-                                null,
-                                tint = if (bridgeConnected) colors.accent else colors.warning,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Local Bridge URL",
-                                    fontFamily = appFont,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 15.sp,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    text = if (bridgeConnected) strings.bridgeConnectedStatus else strings.bridgeOfflineStatus,
-                                    fontFamily = appFont,
-                                    fontSize = 12.5.sp,
-                                    color = if (bridgeConnected) colors.accent else colors.warning
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(colors.bgElevated)
-                                .padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            BasicTextField(
-                                value = serverUrlDraft,
-                                onValueChange = { serverUrlDraft = it },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 12.5.sp,
-                                    color = colors.textPrimary
-                                ),
-                                cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(colors.accent)
-                                    .clickable {
-                                        onDismiss()
-                                        onSwitchEngineMode(EngineMode.LOCAL_BRIDGE, serverUrlDraft)
-                                    }
-                                    .padding(horizontal = 13.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = if (strings.isId) "Sambung" else "Connect",
-                                    fontFamily = appFont,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp,
-                                    color = colors.onAccent
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Auto-approve tools + M3ExpressiveSwitch
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(m3SegmentedShape(eIdx, engineRows))
+                        .clip(m3SegmentedShape(0, 2))
                         .background(colors.bgSurface)
                         .clickable { onToggleAutoApprove(!autoApprove) }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -1624,158 +1309,89 @@ fun SettingsBottomSheet(
                         onCheckedChange = onToggleAutoApprove
                     )
                 }
-            }
 
-            // Section 3: Standalone Tools & Skills
-            if (!isBridge) {
-                M3SectionLabel("Tools & Skills")
-
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(m3SegmentedShape(0, 2))
-                            .background(colors.bgSurface)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(m3SegmentedShape(1, 2))
+                        .background(colors.bgSurface)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.Terminal,
-                                null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Standalone Runtime",
-                                    fontFamily = appFont,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 15.sp,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    text = buildString {
-                                        append("Core: ${if (coreReady) "✓" else "—"} · Linux: ${if (envReady) "✓" else "—"}")
-                                        if (knowledgeState.toolsCount > 0) append(" · ${knowledgeState.toolsCount} bins")
-                                        append(" · GEMINI.md ${if (knowledgeState.hasGlobalRules) "✓" else "—"} · Swarm ${if (knowledgeState.swarmEnabled) "ON" else "OFF"}")
-                                    },
-                                    fontFamily = appFont,
-                                    fontSize = 12.sp,
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onOpenRuntimeManager()
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (!coreReady || !envReady) colors.accent else colors.bgElevated,
-                                contentColor = if (!coreReady || !envReady) colors.onAccent else colors.textPrimary
-                            ),
-                            contentPadding = PaddingValues(vertical = 11.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Outlined.FileDownload, null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(7.dp))
+                        Icon(
+                            Icons.Outlined.Link,
+                            null,
+                            tint = if (connected) colors.accent else colors.warning,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (strings.isId) "Kelola Runtime & Paket" else "Manage Runtime & Packages",
+                                text = "Daemon URL",
                                 fontFamily = appFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 15.sp,
+                                color = colors.textPrimary
                             )
-                        }
-                        if (knowledgeState.skills.isNotEmpty()) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                knowledgeState.skills.forEach { sk ->
-                                    Text(
-                                        text = sk,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 11.sp,
-                                        color = colors.userBubbleText,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(colors.userBubbleBg)
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                text = if (strings.isId) "Default http://127.0.0.1:8787 (port forward Droidspaces)"
+                                else "Default http://127.0.0.1:8787 (Droidspaces port forward)",
+                                fontFamily = appFont,
+                                fontSize = 12.sp,
+                                color = colors.textSecondary
+                            )
                         }
                     }
-
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(m3SegmentedShape(1, 2))
-                            .background(colors.bgSurface)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.bgElevated)
+                            .padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = onSyncKnowledgeFromTermux,
-                            enabled = !knowledgeState.syncing,
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accent,
-                                contentColor = colors.onAccent
+                        BasicTextField(
+                            value = daemonUrlDraft,
+                            onValueChange = { daemonUrlDraft = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.5.sp,
+                                color = colors.textPrimary
                             ),
-                            contentPadding = PaddingValues(vertical = 11.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            cursorBrush = SolidColor(colors.accent),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(colors.accent)
+                                .clickable {
+                                    onDismiss()
+                                    onUpdateDaemonUrlOverride(daemonUrlDraft)
+                                }
+                                .padding(horizontal = 13.dp, vertical = 7.dp)
                         ) {
-                            if (knowledgeState.syncing) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    color = colors.onAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            } else {
-                                Icon(Icons.Outlined.Sync, null, modifier = Modifier.size(17.dp))
-                            }
-                            Spacer(Modifier.width(7.dp))
                             Text(
-                                text = if (strings.isId) "Sync Skills & Rules dari Termux" else "Sync Skills & Rules from Termux",
+                                text = if (strings.isId) "Sambung" else "Connect",
                                 fontFamily = appFont,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
+                                fontSize = 12.sp,
+                                color = colors.onAccent
                             )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            TonalPillButton(
-                                icon = Icons.Outlined.FileUpload,
-                                label = if (strings.isId) "Impor .zip" else "Import .zip",
-                                containerColor = colors.bgElevated,
-                                contentColor = colors.textPrimary,
-                                modifier = Modifier.weight(1f)
-                            ) { onDismiss(); onImportKnowledgeZip() }
-                            TonalPillButton(
-                                icon = Icons.Outlined.FileDownload,
-                                label = if (strings.isId) "Ekspor .zip" else "Export .zip",
-                                containerColor = colors.bgElevated,
-                                contentColor = colors.textPrimary,
-                                modifier = Modifier.weight(1f)
-                            ) { onDismiss(); onExportKnowledgeZip() }
                         }
                     }
                 }
             }
 
-            // Section 4: Maintenance
             M3SectionLabel(if (strings.isId) "Pemeliharaan" else "Maintenance")
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val showStorage = !isBridge && !hasAllFilesAccess
+                val showStorage = !hasAllFilesAccess
                 val maintCount = if (showStorage) 3 else 2
                 var mIdx = 0
 
@@ -1783,7 +1399,7 @@ fun SettingsBottomSheet(
                     M3SegmentedActionRow(
                         icon = Icons.Outlined.SdStorage,
                         title = strings.storageAccess,
-                        subtitle = if (strings.isId) "Izinkan akses /sdcard untuk workspace" else "Allow /sdcard access for workspace",
+                        subtitle = if (strings.isId) "Izinkan akses /sdcard untuk lampiran" else "Allow /sdcard access for files",
                         shape = m3SegmentedShape(mIdx++, maintCount),
                         onClick = onRequestStorageAccess
                     )
@@ -1799,16 +1415,9 @@ fun SettingsBottomSheet(
 
                 M3SegmentedActionRow(
                     icon = Icons.Outlined.RestartAlt,
-                    title = if (isBridge) {
-                        if (strings.isId) "Sambungkan Ulang Bridge" else "Reconnect Local Bridge"
-                    } else {
-                        strings.restartEngine
-                    },
-                    subtitle = if (isBridge) {
-                        if (strings.isId) "Muat ulang koneksi ke Termux server" else "Reload connection to Termux server"
-                    } else {
-                        if (strings.isId) "Mulai ulang proses agy standalone" else "Restart standalone agy process"
-                    },
+                    title = strings.restartEngine,
+                    subtitle = if (strings.isId) "Mulai ulang proses agent ACP di dalam container"
+                    else "Restart active ACP agent process in container",
                     shape = m3SegmentedShape(mIdx, maintCount),
                     onClick = { onRestartEngine(); onDismiss() }
                 )
@@ -1965,6 +1574,29 @@ fun MemoryBottomSheet(
     val appFont = LocalAppFontFamily.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var input by remember { mutableStateOf("") }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = colors.bgSurface,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            title = { Text(if (strings.isId) "Hapus Semua Memory?" else "Clear All Memories?", fontFamily = appFont) },
+            text = { Text(if (strings.isId) "Semua memory tersimpan akan dihapus dari container." else "All saved memories will be deleted from the container.", fontFamily = appFont) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    onClearAll()
+                }) { Text(strings.delete, color = colors.danger, fontFamily = appFont) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text(strings.cancel, color = colors.textSecondary, fontFamily = appFont)
+                }
+            }
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1978,6 +1610,7 @@ fun MemoryBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -2014,8 +1647,8 @@ fun MemoryBottomSheet(
                             color = colors.textPrimary
                         )
                         Text(
-                            text = if (strings.isId) "${memoryState.items.size} tersimpan · Sync otomatis ke GEMINI.md"
-                            else "${memoryState.items.size} saved · Auto-synced to GEMINI.md",
+                            text = if (strings.isId) "${memoryState.items.size} tersimpan · Sync ke Hermes, AGENTS.md & GEMINI.md"
+                            else "${memoryState.items.size} saved · Synced to Hermes, AGENTS.md & GEMINI.md",
                             fontFamily = appFont,
                             fontSize = 12.sp,
                             color = colors.textSecondary
@@ -2110,7 +1743,7 @@ fun MemoryBottomSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = item.content,
+                            text = item.text,
                             fontFamily = appFont,
                             fontSize = 13.5.sp,
                             lineHeight = 19.sp,
@@ -2139,7 +1772,7 @@ fun MemoryBottomSheet(
                     containerColor = colors.danger.copy(alpha = 0.14f),
                     contentColor = colors.danger,
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = onClearAll
+                    onClick = { confirmClear = true }
                 )
             }
         }
@@ -2226,20 +1859,42 @@ fun FilePreviewDialog(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                    preview.kind == AttachmentKind.VIDEO ||
+                        preview.kind == AttachmentKind.AUDIO ||
+                        preview.kind == AttachmentKind.PDF -> {
+                        Text(
+                            text = "${preview.kind.name} · ${AttachmentManager.formatBytes(preview.size)}\n${preview.path}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 12.5.sp,
+                            color = colors.textSecondary
+                        )
+                    }
                     else -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            Text(
-                                text = preview.content,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                color = colors.textPrimary
-                            )
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (preview.truncated) {
+                                Text(
+                                    text = "Preview truncated at 256 KB",
+                                    fontFamily = appFont,
+                                    fontSize = 11.5.sp,
+                                    color = colors.warning,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .horizontalScroll(rememberScrollState())
+                            ) {
+                                Text(
+                                    text = preview.content,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    color = colors.textPrimary
+                                )
+                            }
                         }
                     }
                 }

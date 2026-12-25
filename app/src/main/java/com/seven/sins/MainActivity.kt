@@ -21,21 +21,32 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.seven.sins.engine.EngineMode
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.sins.engine.ThemeMode
 import com.seven.sins.ui.components.RefreshVeilOverlay
 import com.seven.sins.ui.screens.ClaudeChatScreen
 import com.seven.sins.ui.screens.InAppLoginScreen
 import com.seven.sins.ui.theme.ClaudeTheme
+import com.seven.sins.ui.theme.LocalAppFontFamily
+import com.seven.sins.ui.theme.LocalClaudeColors
 import com.seven.sins.ui.theme.resolveStrings
 import java.io.File
 
@@ -54,19 +65,20 @@ class MainActivity : ComponentActivity() {
         requestHighestRefreshRate()
 
         setContent {
-            val installState by vm.installer.state.collectAsState()
-            val engineState by vm.uiState.collectAsState()
-            val prefs by vm.engine.prefs.collectAsState()
-            val quota by vm.quotaState.collectAsState()
-            val memoryState by vm.memoryManager.state.collectAsState()
-            val knowledgeState by vm.knowledgeManager.state.collectAsState()
-            val oauthState by vm.oauthState.collectAsState()
-            val pendingAtts by vm.pendingAttachments.collectAsState()
-            val voiceState by vm.voiceRecorder.state.collectAsState()
-            val uploadsBytes by vm.uploadsBytes.collectAsState()
-            val loginProfile by vm.inAppLoginProfile.collectAsState()
-            val refreshVeilVisible by vm.refreshVeilVisible.collectAsState()
-            val sessionLoading by vm.sessionLoading.collectAsState()
+            val engineState by vm.uiState.collectAsStateWithLifecycle()
+            val prefs by vm.prefs.collectAsStateWithLifecycle()
+            val dsStatus by vm.droidspacesStatus.collectAsStateWithLifecycle()
+            val runtimeState by vm.runtimeState.collectAsStateWithLifecycle()
+            val providers by vm.providers.collectAsStateWithLifecycle()
+            val quota by vm.quotaState.collectAsStateWithLifecycle()
+            val memoryState by vm.memoryState.collectAsStateWithLifecycle()
+            val oauthState by vm.oauthState.collectAsStateWithLifecycle()
+            val pendingAtts by vm.pendingAttachments.collectAsStateWithLifecycle()
+            val voiceState by vm.voiceState.collectAsStateWithLifecycle()
+            val uploadsBytes by vm.uploadsBytes.collectAsStateWithLifecycle()
+            val loginProfile by vm.inAppLoginProfile.collectAsStateWithLifecycle()
+            val refreshVeilVisible by vm.refreshVeilVisible.collectAsStateWithLifecycle()
+            val sessionLoading by vm.sessionLoading.collectAsStateWithLifecycle()
 
             val isDark = when (prefs.themeMode) {
                 ThemeMode.DARK -> true
@@ -94,12 +106,12 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 vm.toast.collect { msg ->
+                    snackbarHostState.currentSnackbarData?.dismiss()
                     snackbarHostState.showSnackbar(msg)
                 }
             }
 
-            // Native Android Activity Result Launchers (Photo Picker, Camera, Audio, Files, Mic Perm)
-            var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+            var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
 
             val photoPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
@@ -112,18 +124,23 @@ class MainActivity : ComponentActivity() {
             val cameraLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.TakePicture()
             ) { ok ->
-                val f = pendingCameraFile
-                pendingCameraFile = null
-                if (ok && f != null) vm.importCameraFile(f)
+                val p = pendingCameraPath
+                pendingCameraPath = null
+                if (p != null) {
+                    val f = File(p)
+                    if (ok) vm.importCameraFile(f) else f.delete()
+                }
             }
 
             val cameraPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) { granted ->
                 if (granted) {
-                    val (uri, file) = vm.attachmentManager.createCameraCaptureUri()
-                    pendingCameraFile = file
-                    cameraLauncher.launch(uri)
+                    runCatching {
+                        val (uri, file) = vm.attachmentManager.createCameraCaptureUri()
+                        pendingCameraPath = file.absolutePath
+                        cameraLauncher.launch(uri)
+                    }
                 }
             }
 
@@ -133,29 +150,9 @@ class MainActivity : ComponentActivity() {
                 if (granted) vm.toggleVoiceRecording()
             }
 
-            val importVaultLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.OpenDocument()
-            ) { uri ->
-                if (uri != null) vm.importVaultFromUri(uri)
-            }
-
-            val exportVaultLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.CreateDocument("application/zip")
-            ) { uri ->
-                if (uri != null) vm.exportVaultToUri(uri)
-            }
-
-            val importKnowledgeLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.OpenDocument()
-            ) { uri ->
-                if (uri != null) vm.importKnowledgeFromUri(uri)
-            }
-
-            val exportKnowledgeLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.CreateDocument("application/zip")
-            ) { uri ->
-                if (uri != null) vm.exportKnowledgeToUri(uri)
-            }
+            val storagePermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) { resumeTick.value++ }
 
             ClaudeTheme(
                 themeMode = prefs.themeMode,
@@ -168,126 +165,152 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .focusable()
                 ) {
-                    when {
-                        (engineState.engineMode == EngineMode.STANDALONE && installState.coreReady && engineState.needsLogin) || loginProfile != null -> {
-                            val isBridge = engineState.engineMode == EngineMode.LOCAL_BRIDGE
-                            val targetPid = loginProfile ?: engineState.activeProfile
-                            val canCancel = !(engineState.engineMode == EngineMode.STANDALONE && installState.coreReady && engineState.needsLogin)
-                            InAppLoginScreen(
-                                oauthState = oauthState,
-                                isBridgeMode = isBridge,
-                                targetProfileId = targetPid,
-                                canCancelToChat = canCancel,
-                                strings = strings,
-                                onStartLogin = { vm.startOAuthLogin(targetPid) },
-                                onImportBackup = {
-                                    importVaultLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                                },
-                                onOpenUrl = { vm.openExternalUrl(it) },
-                                onSubmitManualCode = { vm.submitOAuthCode(it) },
-                                onCancelLogin = { vm.cancelOAuthLogin() }
-                            )
-                        }
-                        else -> {
-                            ClaudeChatScreen(
-                                state = engineState,
-                                prefs = prefs,
-                                quota = quota,
-                                memoryState = memoryState,
-                                knowledgeState = knowledgeState,
-                                installState = installState,
-                                sessionLoading = sessionLoading,
-                                uploadsBytes = uploadsBytes,
-                                hasAllFilesAccess = remember(resumeTick.value) { hasAllFilesPermission() },
-                                pendingAttachments = pendingAtts,
-                                voiceState = voiceState,
-                                strings = strings,
-                                snackbarHostState = snackbarHostState,
-                                loadDir = { vm.loadDirectory(it) },
-                                formatPath = { vm.attachmentManager.formatDisplayPath(it) },
-                                formatBytes = { vm.installer.formatBytes(it) },
-                                loadFilePreview = { vm.loadFilePreview(it) },
-                                onRefreshRuntimeStatus = { vm.refreshRuntimeStatus() },
-                                onInstallCore = { vm.installAntigravityCore() },
-                                onRemoveCore = { vm.removeAntigravityCore() },
-                                onInstallBase = { vm.installLinuxBase(it) },
-                                onRemoveBase = { vm.removeLinuxBase() },
-                                onInstallPackages = { vm.installToolPackages(it) },
-                                onUpgradePackages = { vm.upgradeAllPackages() },
-                                onCancelRuntimeTask = { vm.cancelRuntimeTask() },
-                                onSend = { vm.sendPrompt(it) },
-                                onStop = { vm.stopTurn() },
-                                onNewChat = { vm.newChat() },
-                                onSelectSession = { vm.loadSession(it) },
-                                onDeleteSession = { vm.deleteSession(it) },
-                                onRefreshSessions = { manual -> vm.refreshSessions(manual) },
-                                onSelectConfig = { id, v -> vm.setConfig(id, v) },
-                                onResolvePermission = { rpcId, optId, auto ->
-                                    vm.resolvePermission(rpcId, optId, auto)
-                                },
-                                onSelectWorkspace = { cwd -> vm.newChat(cwd) },
-                                onRefreshQuota = { vm.refreshQuota(it) },
-                                onSwitchAccount = { vm.switchAccount(it) },
-                                onLoginAccount = { pid -> vm.startOAuthLogin(pid) },
-                                onLogoutAccount = { vm.logoutAccount(it) },
-                                onImportBackup = {
-                                    importVaultLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                                },
-                                onExportBackup = {
-                                    exportVaultLauncher.launch("sevensins-accounts-backup.zip")
-                                },
-                                onToggleMemory = { vm.setMemoryEnabled(it) },
-                                onAddMemory = { vm.addMemory(it) },
-                                onDeleteMemory = { vm.deleteMemory(it) },
-                                onClearMemories = { vm.clearAllMemories() },
-                                onUpdateDisplayPrefs = { t, l, s, dyn, pal -> vm.updateDisplayPrefs(t, l, s, dyn, pal) },
-                                onSwitchEngineMode = { mode, url -> vm.switchEngineMode(mode, url) },
-                                onRetryBridge = { vm.retryBridgeConnection() },
-                                onToggleAutoApprove = { vm.toggleAutoApprove(it) },
-                                onSyncKnowledgeFromTermux = { vm.syncKnowledgeFromTermux() },
-                                onImportKnowledgeZip = {
-                                    importKnowledgeLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                                },
-                                onExportKnowledgeZip = {
-                                    exportKnowledgeLauncher.launch("sevensins-knowledge.zip")
-                                },
-                                onRequestStorageAccess = { requestAllFilesPermission() },
-                                onClearUploads = { vm.clearUploadsCache() },
-                                onRestartEngine = { vm.restartEngine() },
-                                onRemovePendingAttachment = { vm.removePendingAttachment(it) },
-                                onPickCamera = {
-                                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) ==
-                                        PackageManager.PERMISSION_GRANTED
-                                    ) {
+                    if (loginProfile != null) {
+                        val targetPid = loginProfile ?: engineState.activeProfile
+                        InAppLoginScreen(
+                            oauthState = oauthState,
+                            targetProfileId = targetPid,
+                            strings = strings,
+                            onStartLogin = { vm.startOAuthLogin(targetPid) },
+                            onOpenUrl = { vm.openExternalUrl(it) },
+                            onSubmitManualCode = { vm.submitOAuthCode(it) },
+                            onCancelLogin = { vm.cancelOAuthLogin() }
+                        )
+                    } else {
+                        ClaudeChatScreen(
+                            state = engineState,
+                            prefs = prefs,
+                            dsStatus = dsStatus,
+                            runtimeState = runtimeState,
+                            providers = providers,
+                            quota = quota,
+                            memoryState = memoryState,
+                            sessionLoading = sessionLoading,
+                            uploadsBytes = uploadsBytes,
+                            hasAllFilesAccess = remember(resumeTick.value) { hasAllFilesPermission() },
+                            pendingAttachments = pendingAtts,
+                            voiceState = voiceState,
+                            strings = strings,
+                            loadDir = { vm.loadDirectory(it) },
+                            formatPath = { vm.attachmentManager.formatDisplayPath(it) },
+                            loadFilePreview = { vm.loadFilePreview(it) },
+                            onSelectAgent = { vm.selectAgent(it) },
+                            onRefreshDroidspaces = { vm.refreshDroidspaces() },
+                            onSelectContainer = { vm.selectContainer(it) },
+                            onConnectContainer = { vm.connectContainer(it) },
+                            onStartContainer = { vm.startContainer(it) },
+                            onStopContainer = { vm.stopContainer(it) },
+                            onRefreshRuntimeStatus = { vm.refreshRuntimeStatus() },
+                            onCheckRuntimeUpdates = { vm.checkRuntimeUpdates() },
+                            onInstallRuntimeComponent = { vm.installRuntimeComponent(it) },
+                            onUpdateAllRuntime = { vm.updateAllRuntime() },
+                            onInstallCustomApt = { vm.installCustomApt(it) },
+                            onSaveProvider = { id, name, mode, url, key, models, defModel, en, act ->
+                                vm.saveProvider(id, name, mode, url, key, models, defModel, en, act)
+                            },
+                            onDeleteProvider = { vm.deleteProvider(it) },
+                            onActivateProvider = { vm.activateProvider(it) },
+                            onTestProvider = { vm.testProvider(it) },
+                            onSend = { vm.sendPrompt(it) },
+                            onStop = { vm.stopTurn() },
+                            onNewChat = { vm.newChat() },
+                            onSelectSession = { vm.loadSession(it) },
+                            onDeleteSession = { vm.deleteSession(it) },
+                            onRefreshSessions = { manual -> vm.refreshSessions(manual) },
+                            onSelectConfig = { id, v -> vm.setConfig(id, v) },
+                            onResolvePermission = { rpcId, optId, auto ->
+                                vm.resolvePermission(rpcId, optId, auto)
+                            },
+                            onSelectWorkspace = { cwd -> vm.newChat(cwd) },
+                            onRefreshQuota = { vm.refreshQuota() },
+                            onSwitchAccount = { vm.switchAccount(it) },
+                            onLoginAccount = { pid -> vm.startOAuthLogin(pid) },
+                            onLogoutAccount = { vm.logoutAccount(it) },
+                            onToggleMemory = { vm.setMemoryEnabled(it) },
+                            onAddMemory = { vm.addMemory(it) },
+                            onDeleteMemory = { vm.deleteMemory(it) },
+                            onClearMemories = { vm.clearAllMemories() },
+                            onUpdateDisplayPrefs = { t, l, f, dyn, pal ->
+                                vm.updateDisplayPrefs(t, l, f, dyn, pal)
+                            },
+                            onUpdateDaemonUrlOverride = { vm.updateDaemonUrlOverride(it) },
+                            onToggleAutoApprove = { vm.toggleAutoApprove(it) },
+                            onRequestStorageAccess = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    requestAllFilesPermission()
+                                } else {
+                                    storagePermLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.READ_EXTERNAL_STORAGE,
+                                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                                        )
+                                    )
+                                }
+                            },
+                            onClearUploads = { vm.clearUploadsCache() },
+                            onRestartEngine = { vm.restartAgent() },
+                            onRemovePendingAttachment = { vm.removePendingAttachment(it) },
+                            onPickCamera = {
+                                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) ==
+                                    PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    runCatching {
                                         val (uri, file) = vm.attachmentManager.createCameraCaptureUri()
-                                        pendingCameraFile = file
+                                        pendingCameraPath = file.absolutePath
                                         cameraLauncher.launch(uri)
-                                    } else {
-                                        cameraPermLauncher.launch(Manifest.permission.CAMERA)
                                     }
-                                },
-                                onPickPhotoVideo = {
+                                } else {
+                                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
+                            onPickPhotoVideo = {
+                                runCatching {
                                     photoPicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                     )
-                                },
-                                onPickFiles = { filePicker.launch(arrayOf("*/*")) },
-                                onVoiceToggle = {
-                                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
-                                        PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        vm.toggleVoiceRecording()
-                                    } else {
-                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                },
-                                onVoiceCancel = { vm.cancelVoiceRecording() },
-                                onOpenExternalUrl = { vm.openExternalUrl(it) }
+                                }
+                            },
+                            onPickFiles = {
+                                runCatching { filePicker.launch(arrayOf("*/*")) }
+                            },
+                            onVoiceToggle = {
+                                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
+                                    PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    vm.toggleVoiceRecording()
+                                } else {
+                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            onVoiceCancel = { vm.cancelVoiceRecording() },
+                            onOpenExternalUrl = { vm.openExternalUrl(it) }
+                        )
+                    }
+
+                    val colors = LocalClaudeColors.current
+                    val appFont = LocalAppFontFamily.current
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 56.dp, start = 20.dp, end = 20.dp)
+                    ) { data ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = colors.bgElevated,
+                            shadowElevation = 4.dp
+                        ) {
+                            Text(
+                                text = data.visuals.message,
+                                fontFamily = appFont,
+                                fontSize = 13.5.sp,
+                                color = colors.textPrimary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                             )
                         }
                     }
 
-                    // Pure AGY Local solid silky refresh veil on theme, language, font, account switch, or restart
                     RefreshVeilOverlay(visible = refreshVeilVisible)
                 }
             }
@@ -295,15 +318,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestHighestRefreshRate() {
-        try {
-            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
-            val best = disp?.supportedModes?.maxByOrNull { it.refreshRate }
-            if (best != null && best.refreshRate > 60f) {
-                val lp = window.attributes
-                lp.preferredDisplayModeId = best.modeId
-                window.attributes = lp
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val modes = display?.supportedModes ?: return
+                val best = modes.maxByOrNull { it.refreshRate } ?: return
+                window.attributes = window.attributes.apply {
+                    preferredDisplayModeId = best.modeId
+                }
+            } catch (_: Throwable) {
             }
-        } catch (_: Throwable) {
         }
     }
 
@@ -311,21 +334,27 @@ class MainActivity : ComponentActivity() {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-                PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
         }
     }
 
     private fun requestAllFilesPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:$packageName")
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
                 )
-                startActivity(intent)
             } catch (_: Throwable) {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                } catch (_: Throwable) {
+                }
             }
         }
     }
