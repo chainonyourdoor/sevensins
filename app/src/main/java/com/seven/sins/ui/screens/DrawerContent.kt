@@ -68,7 +68,6 @@ import com.seven.sins.engine.EngineMode
 import com.seven.sins.engine.EngineUiState
 import com.seven.sins.engine.SessionSummary
 import com.seven.sins.ui.components.ClaudeSparkMark
-import com.seven.sins.ui.components.rememberTapOnlyFocusModifier
 import com.seven.sins.ui.theme.JetBrainsMonoFamily
 import com.seven.sins.ui.theme.LocalAppFontFamily
 import com.seven.sins.ui.theme.LocalClaudeColors
@@ -296,9 +295,7 @@ fun ClaudeDrawerContent(
                             color = colors.textPrimary
                         ),
                         cursorBrush = SolidColor(colors.textPrimary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(rememberTapOnlyFocusModifier())
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 if (query.isNotEmpty()) {

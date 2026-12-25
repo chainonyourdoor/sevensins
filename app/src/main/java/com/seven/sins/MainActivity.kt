@@ -17,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -162,7 +163,11 @@ class MainActivity : ComponentActivity() {
                 colorPalette = prefs.colorPalette,
                 fontChoice = prefs.fontChoice
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusable()
+                ) {
                     when {
                         (engineState.engineMode == EngineMode.STANDALONE && installState.coreReady && engineState.needsLogin) || loginProfile != null -> {
                             val isBridge = engineState.engineMode == EngineMode.LOCAL_BRIDGE
