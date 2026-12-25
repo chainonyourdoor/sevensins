@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.seven.sins.engine.AgentKind
 import com.seven.sins.engine.AppLang
 import com.seven.sins.engine.AttachmentMeta
+import com.seven.sins.engine.CachedDaemonSession
 import com.seven.sins.engine.ColorPalette
 import com.seven.sins.engine.ContainerRuntimeState
 import com.seven.sins.engine.CustomProvider
@@ -108,8 +109,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { prefsStore.loadPrefs() }
             _prefs.value = loaded
-            val st = droidspaces.refreshStatus(loaded.selectedContainer)
-            val chosen = st.selectedContainer.ifBlank { loaded.selectedContainer }
+            val cached = withContext(Dispatchers.IO) { prefsStore.loadDaemonCache() }
+            val targetContainer = loaded.selectedContainer.ifBlank {
+                cached.containerName.ifBlank { "7sins" }
+            }
+            val targetUrl = loaded.daemonUrlOverride.trim().trimEnd('/').ifBlank {
+                cached.baseUrl.ifBlank { "http://127.0.0.1:8787" }
+            }
+
+            if (cached.token.isNotBlank()) {
+                val fastOk = daemon.fastConnect(targetUrl, cached.token)
+                if (fastOk) {
+                    droidspaces.markFastConnected(targetContainer, targetUrl)
+                    val bundledSha = withContext(Dispatchers.IO) { droidspaces.bundledDaemonSha() }
+                    if (bundledSha.isNotBlank() && bundledSha != cached.deployedSha) {
+                        connectContainer(targetContainer, autoConfigure = true, silentToast = true)
+                    }
+                    return@launch
+                }
+            }
+
+            val st = droidspaces.refreshStatus(targetContainer)
+            val chosen = st.selectedContainer.ifBlank { targetContainer }
             if (chosen != loaded.selectedContainer && chosen.isNotBlank()) {
                 val updated = loaded.copy(selectedContainer = chosen)
                 _prefs.value = updated
@@ -117,6 +138,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (st.rootAvailable && st.binaryInstalled && chosen.isNotBlank()) {
                 connectContainer(chosen, autoConfigure = true, silentToast = true)
+            } else {
+                daemon.setConnecting(false)
             }
         }
 
@@ -136,6 +159,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+        }
+    }
+
+    fun onAppResumed() {
+        if (daemon.hasCredentials()) {
+            daemon.reconnectNow()
         }
     }
 
@@ -166,6 +195,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 autoConfigureContainer = autoConfigure
             )
             res.onSuccess { conn ->
+                withContext(Dispatchers.IO) {
+                    prefsStore.saveDaemonCache(
+                        CachedDaemonSession(
+                            containerName = conn.containerName,
+                            baseUrl = conn.baseUrl,
+                            token = conn.token,
+                            deployedSha = conn.deployedSha
+                        )
+                    )
+                }
                 daemon.connect(conn.baseUrl, conn.token)
                 if (!silentToast) {
                     showToast(
@@ -174,6 +213,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure { e ->
+                daemon.setConnecting(false)
                 if (!silentToast) {
                     showToast(e.message ?: "Failed to connect container")
                 }

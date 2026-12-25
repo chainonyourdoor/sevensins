@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
 data class DaemonConnectionInfo(
     val containerName: String,
     val baseUrl: String,
-    val token: String
+    val token: String,
+    val deployedSha: String = ""
 )
 
 class DroidspacesController(private val context: Context) {
@@ -96,6 +97,25 @@ WantedBy=multi-user.target
 
     private fun isValidName(name: String): Boolean =
         name.isNotBlank() && name != "." && name != ".." && VALID_NAME.matches(name)
+
+    fun bundledDaemonSha(): String = runCatching {
+        context.assets.open(ASSET_DAEMON_SHA).bufferedReader().use { it.readText().trim() }
+    }.getOrDefault("")
+
+    fun markFastConnected(containerName: String, url: String) {
+        _status.update {
+            it.copy(
+                rootAvailable = true,
+                binaryInstalled = true,
+                selectedContainer = containerName,
+                daemonReady = true,
+                daemonUrl = url,
+                busy = false,
+                statusMessage = "Connected to $containerName",
+                error = null
+            )
+        }
+    }
 
     private fun parseKeyValueConfig(text: String): Map<String, String> {
         val map = mutableMapOf<String, String>()
@@ -486,6 +506,7 @@ WantedBy=multi-user.target
                 val resolvedUrl = urlOverride.trim().trimEnd('/').ifBlank {
                     "http://127.0.0.1:$DAEMON_PORT"
                 }
+                val bundledSha = bundledDaemonSha()
 
                 _status.update {
                     it.copy(
@@ -495,7 +516,7 @@ WantedBy=multi-user.target
                         error = null
                     )
                 }
-                Result.success(DaemonConnectionInfo(containerName, resolvedUrl, token))
+                Result.success(DaemonConnectionInfo(containerName, resolvedUrl, token, bundledSha))
             } catch (t: Throwable) {
                 val msg = t.message ?: "Droidspaces setup failed"
                 _status.update { it.copy(daemonReady = false, error = msg) }

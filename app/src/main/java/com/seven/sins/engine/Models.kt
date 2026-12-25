@@ -244,6 +244,13 @@ data class UserPrefs(
     val daemonUrlOverride: String = ""
 )
 
+data class CachedDaemonSession(
+    val containerName: String = "",
+    val baseUrl: String = "",
+    val token: String = "",
+    val deployedSha: String = ""
+)
+
 data class OAuthState(
     val active: Boolean = false,
     val profileId: String = "1",
@@ -272,6 +279,7 @@ data class FilePreviewData(
 
 data class EngineUiState(
     val connected: Boolean = false,
+    val connecting: Boolean = true,
     val daemonUrl: String = "http://127.0.0.1:8787",
     val activeAgent: AgentKind = AgentKind.HERMES,
     val agentInstalled: Boolean = false,

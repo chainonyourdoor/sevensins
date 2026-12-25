@@ -57,10 +57,16 @@ class MainActivity : ComponentActivity() {
 
     private val vm: MainViewModel by viewModels()
     private val resumeTick = mutableStateOf(0)
+    private var hasResumedOnce = false
 
     override fun onResume() {
         super.onResume()
         resumeTick.value++
+        if (hasResumedOnce) {
+            vm.onAppResumed()
+        } else {
+            hasResumedOnce = true
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

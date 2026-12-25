@@ -12,6 +12,7 @@ class PrefsStore(context: Context) {
 
     private val stateDir = File(context.filesDir, "state")
     private val prefsFile = File(stateDir, "prefs.json")
+    private val daemonCacheFile = File(stateDir, "daemon_cache.json")
     private val lock = Any()
 
     fun loadPrefs(): UserPrefs = synchronized(lock) {
@@ -65,6 +66,42 @@ class PrefsStore(context: Context) {
             }
         } catch (t: Throwable) {
             Log.w(TAG, "savePrefs error", t)
+        }
+    }
+
+    fun loadDaemonCache(): CachedDaemonSession = synchronized(lock) {
+        try {
+            if (!daemonCacheFile.isFile) return CachedDaemonSession()
+            val j = JSONObject(daemonCacheFile.readText())
+            CachedDaemonSession(
+                containerName = j.optString("containerName", "").trim(),
+                baseUrl = j.optString("baseUrl", "").trim().trimEnd('/'),
+                token = j.optString("token", "").trim(),
+                deployedSha = j.optString("deployedSha", "").trim()
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "loadDaemonCache error", t)
+            CachedDaemonSession()
+        }
+    }
+
+    fun saveDaemonCache(cache: CachedDaemonSession) = synchronized(lock) {
+        try {
+            stateDir.mkdirs()
+            val j = JSONObject().apply {
+                put("containerName", cache.containerName)
+                put("baseUrl", cache.baseUrl)
+                put("token", cache.token)
+                put("deployedSha", cache.deployedSha)
+            }
+            val tmp = File(stateDir, ".daemon_cache.tmp.${System.nanoTime()}")
+            tmp.writeText(j.toString(2))
+            if (!tmp.renameTo(daemonCacheFile)) {
+                daemonCacheFile.writeText(j.toString(2))
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "saveDaemonCache error", t)
         }
     }
 }

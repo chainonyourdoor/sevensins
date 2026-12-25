@@ -582,8 +582,8 @@ fun ClaudeChatScreen(
                     }
                 }
 
-                // Sleek top loading hairline when switching/loading a chat or starting engine
-                if (sessionLoading || state.starting) {
+                // Sleek top loading hairline when switching/loading a chat, connecting, or starting engine
+                if (sessionLoading || state.starting || state.connecting) {
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -593,7 +593,11 @@ fun ClaudeChatScreen(
                     )
                 }
 
-                if (!state.connected || !state.agentInstalled || dsStatus.busy || runtimeState.busy) {
+                val showStatusBanner = (!state.connected && !state.connecting) ||
+                    (state.connected && !state.agentInstalled) ||
+                    dsStatus.busy ||
+                    runtimeState.busy
+                if (showStatusBanner) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -669,7 +673,17 @@ fun ClaudeChatScreen(
 
                 // Main Content: Floating Animated Welcome Screen OR Chat Stream
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (state.messages.isEmpty()) {
+                    if (state.messages.isEmpty() && state.connecting && !state.connected) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ClaudeSparkMark(
+                                size = 56.dp,
+                                floating = true
+                            )
+                        }
+                    } else if (state.messages.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()

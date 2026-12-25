@@ -30,6 +30,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
@@ -52,6 +53,14 @@ class DaemonClient(private val context: Context) {
     private val longHttp by lazy {
         http.newBuilder()
             .readTimeout(90, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val probeHttp by lazy {
+        http.newBuilder()
+            .connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .writeTimeout(2, TimeUnit.SECONDS)
             .build()
     }
 
@@ -81,8 +90,15 @@ class DaemonClient(private val context: Context) {
     @Volatile private var wantConnected: Boolean = false
     @Volatile private var activeSocket: WebSocket? = null
     private val wsGeneration = AtomicLong(0L)
+    private val reconnectAttempts = AtomicInteger(0)
     private var reconnectJob: Job? = null
     private var oauthPollJob: Job? = null
+
+    fun hasCredentials(): Boolean = authToken.isNotBlank()
+
+    fun setConnecting(connecting: Boolean) {
+        _uiState.update { it.copy(connecting = connecting) }
+    }
 
     fun authorizedMediaUrl(relativeOrAbsolute: String?): String? {
         if (relativeOrAbsolute.isNullOrBlank()) return null
@@ -96,20 +112,83 @@ class DaemonClient(private val context: Context) {
         return "$full${sep}token=$authToken"
     }
 
+    suspend fun fastConnect(url: String, token: String): Boolean {
+        val cleanUrl = url.trim().trimEnd('/')
+        val cleanTok = token.trim()
+        if (cleanUrl.isBlank() || cleanTok.isBlank()) return false
+        baseUrl = cleanUrl
+        authToken = cleanTok
+        wantConnected = true
+        reconnectAttempts.set(0)
+        _uiState.update { it.copy(connecting = true, daemonUrl = cleanUrl, lastError = null) }
+
+        val stateRes = withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("$cleanUrl/api/state")
+                    .header("Authorization", "Bearer $cleanTok")
+                    .get()
+                    .build()
+                probeHttp.newCall(req).execute().use { resp ->
+                    val body = resp.body.string()
+                    if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
+                    JSONObject(body)
+                }
+            }
+        }
+        val stateJson = stateRes.getOrNull()
+        if (stateJson == null) {
+            wantConnected = false
+            return false
+        }
+        applyHubState(stateJson)
+        openWebSocket()
+        scope.launch {
+            refreshRuntimeStatus()
+            refreshProviders()
+            refreshMemories()
+            refreshUploadsBytes()
+        }
+        return true
+    }
+
     fun connect(url: String, token: String) {
         baseUrl = url.trim().trimEnd('/')
         authToken = token.trim()
         wantConnected = true
-        _uiState.update { it.copy(daemonUrl = baseUrl, lastError = null) }
+        reconnectAttempts.set(0)
+        _uiState.update { it.copy(connecting = true, daemonUrl = baseUrl, lastError = null) }
         openWebSocket()
         scope.launch {
             refreshAllMetadata()
         }
     }
 
+    fun reconnectNow() {
+        if (!wantConnected || authToken.isBlank()) return
+        reconnectJob?.cancel()
+        reconnectJob = null
+        reconnectAttempts.set(0)
+        if (!_uiState.value.connected || activeSocket == null) {
+            _uiState.update { it.copy(connecting = true, lastError = null) }
+            openWebSocket()
+        }
+        scope.launch {
+            val res = getJson("/api/state")
+            res.onSuccess { applyHubState(it) }
+                .onFailure {
+                    if (wantConnected) {
+                        _uiState.update { st -> st.copy(connected = false, connecting = true) }
+                        openWebSocket()
+                    }
+                }
+        }
+    }
+
     fun disconnect() {
         wantConnected = false
         wsGeneration.incrementAndGet()
+        reconnectAttempts.set(0)
         reconnectJob?.cancel()
         reconnectJob = null
         oauthPollJob?.cancel()
@@ -118,7 +197,7 @@ class DaemonClient(private val context: Context) {
         activeSocket = null
         CoreForegroundService.release(context, "turn")
         CoreForegroundService.release(context, "runtime")
-        _uiState.update { it.copy(connected = false, busy = false) }
+        _uiState.update { it.copy(connected = false, connecting = false, busy = false) }
     }
 
     fun close() {
@@ -149,7 +228,8 @@ class DaemonClient(private val context: Context) {
                     webSocket.close(1000, "stale")
                     return
                 }
-                _uiState.update { it.copy(connected = true, lastError = null) }
+                reconnectAttempts.set(0)
+                _uiState.update { it.copy(connected = true, connecting = false, lastError = null) }
                 scope.launch { refreshAllMetadata() }
             }
 
@@ -182,11 +262,28 @@ class DaemonClient(private val context: Context) {
     private fun onDisconnected(reason: String) {
         activeSocket = null
         CoreForegroundService.release(context, "turn")
-        _uiState.update { it.copy(connected = false, busy = false, lastError = reason) }
-        if (!wantConnected) return
+        if (!wantConnected) {
+            _uiState.update { it.copy(connected = false, connecting = false, busy = false, lastError = reason) }
+            return
+        }
+        val attempt = reconnectAttempts.incrementAndGet()
+        val quickRetry = attempt <= 2
+        val backoffMs = when (attempt) {
+            1 -> 350L
+            2 -> 1000L
+            else -> 2500L
+        }
+        _uiState.update {
+            it.copy(
+                connected = false,
+                connecting = quickRetry,
+                busy = false,
+                lastError = if (quickRetry) null else reason
+            )
+        }
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
-            delay(2500L)
+            delay(backoffMs)
             if (isActive && wantConnected) {
                 openWebSocket()
             }
@@ -323,9 +420,11 @@ class DaemonClient(private val context: Context) {
             CoreForegroundService.release(context, "turn")
         }
 
+        reconnectAttempts.set(0)
         _uiState.update { prev ->
             prev.copy(
                 connected = true,
+                connecting = false,
                 daemonUrl = baseUrl,
                 activeAgent = activeAgent,
                 agentInstalled = s.optBoolean("agent_installed", false),
