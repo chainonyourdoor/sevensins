@@ -3,10 +3,10 @@ use axum::extract::Request;
 use axum::http::{header, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
-use rand::RngCore;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct AuthToken(pub Arc<String>);
@@ -19,9 +19,7 @@ impl AuthToken {
                 return Ok(Self(Arc::new(trimmed)));
             }
         }
-        let mut bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         atomic_write(path, format!("{token}\n").as_bytes(), 0o600)?;
         Ok(Self(Arc::new(token)))
     }

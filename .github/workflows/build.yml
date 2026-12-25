@@ -20,9 +20,11 @@ jobs:
         with:
           workspaces: "daemon -> target"
 
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.13.0
+      - name: Install Zig
+        run: |
+          curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz \
+            | tar -xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-linux-x86_64-0.13.0" >> "$GITHUB_PATH"
 
       - uses: taiki-e/install-action@v2
         with:
