@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.seven.sins.engine.AgentKind
+import com.seven.sins.engine.AndroidStorageMode
 import com.seven.sins.engine.AppLang
 import com.seven.sins.engine.AttachmentKind
 import com.seven.sins.engine.AttachmentMeta
@@ -140,10 +141,11 @@ fun ClaudeChatScreen(
     loadFilePreview: suspend (String) -> FilePreviewData,
     onSelectAgent: (AgentKind) -> Unit,
     onRefreshDroidspaces: () -> Unit,
-    onSelectContainer: (String) -> Unit,
     onConnectContainer: (String) -> Unit,
     onStartContainer: (String) -> Unit,
     onStopContainer: (String) -> Unit,
+    onUpdateStorageMode: (AndroidStorageMode) -> Unit,
+    onUnlinkContainer: () -> Unit,
     onRefreshRuntimeStatus: () -> Unit,
     onCheckRuntimeUpdates: () -> Unit,
     onInstallRuntimeComponent: (String) -> Unit,
@@ -399,14 +401,16 @@ fun ClaudeChatScreen(
         ContainerToolsBottomSheet(
             dsStatus = dsStatus,
             runtimeState = runtimeState,
+            androidStorageMode = prefs.androidStorageMode,
             connected = state.connected,
             strings = strings,
             onDismiss = { showRuntimeSheet = false },
             onRefreshDroidspaces = onRefreshDroidspaces,
-            onSelectContainer = onSelectContainer,
             onConnectContainer = onConnectContainer,
             onStartContainer = onStartContainer,
             onStopContainer = onStopContainer,
+            onUpdateStorageMode = onUpdateStorageMode,
+            onUnlinkContainer = onUnlinkContainer,
             onCheckUpdates = onCheckRuntimeUpdates,
             onInstallComponent = onInstallRuntimeComponent,
             onUpdateAll = onUpdateAllRuntime,
@@ -757,7 +761,7 @@ fun ClaudeChatScreen(
                                 )
                                 Text("·", color = colors.textTertiary, fontSize = 12.sp)
                                 Text(
-                                    text = formatPath(state.cwd.ifBlank { "/sdcard" }),
+                                    text = formatPath(state.cwd.ifBlank { "/root/workspace" }),
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 12.sp,
                                     color = colors.textSecondary,

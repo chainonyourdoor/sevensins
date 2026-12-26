@@ -99,12 +99,29 @@ pub fn list_directory(paths: &DaemonPaths, requested: Option<&str>) -> DirListin
         .filter(|p| !p.is_empty() && p != &canonical.to_string_lossy());
 
     let mut quick_paths = Vec::new();
-    let candidates = [
-        ("Internal Storage", PathBuf::from("/storage/emulated/0")),
-        ("Downloads", PathBuf::from("/storage/emulated/0/Download")),
+    let ws_dir = paths.home_dir.join("workspace");
+    let _ = fs::create_dir_all(&ws_dir);
+    let android_root = if Path::new("/mnt/android").is_dir() {
+        Some(PathBuf::from("/mnt/android"))
+    } else if Path::new("/storage/emulated/0").is_dir() {
+        Some(PathBuf::from("/storage/emulated/0"))
+    } else {
+        None
+    };
+
+    let mut candidates: Vec<(&str, PathBuf)> = vec![
+        ("Workspace", ws_dir),
         ("Linux Home", paths.home_dir.clone()),
-        ("Root", PathBuf::from("/")),
     ];
+    if let Some(ar) = android_root {
+        let dl = ar.join("Download");
+        candidates.push(("Android Storage", ar));
+        if dl.is_dir() {
+            candidates.push(("Downloads", dl));
+        }
+    }
+    candidates.push(("Root", PathBuf::from("/")));
+
     for (label, p) in candidates {
         if p.is_dir() {
             quick_paths.push(DirEntryItem {

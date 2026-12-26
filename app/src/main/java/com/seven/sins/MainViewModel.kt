@@ -7,6 +7,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.seven.sins.engine.AgentKind
+import com.seven.sins.engine.AndroidStorageMode
 import com.seven.sins.engine.AppLang
 import com.seven.sins.engine.AttachmentMeta
 import com.seven.sins.engine.CachedDaemonSession
@@ -110,34 +111,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val loaded = withContext(Dispatchers.IO) { prefsStore.loadPrefs() }
             _prefs.value = loaded
             val cached = withContext(Dispatchers.IO) { prefsStore.loadDaemonCache() }
-            val targetContainer = loaded.selectedContainer.ifBlank {
-                cached.containerName.ifBlank { "7sins" }
-            }
+            val targetContainer = loaded.selectedContainer.ifBlank { cached.containerName }
             val targetUrl = loaded.daemonUrlOverride.trim().trimEnd('/').ifBlank {
                 cached.baseUrl.ifBlank { "http://127.0.0.1:8787" }
             }
 
-            if (cached.token.isNotBlank()) {
+            // First launch (no container chosen yet): scan Droidspaces read-only and let user pick explicitly
+            if (targetContainer.isBlank()) {
+                daemon.setConnecting(false)
+                droidspaces.refreshStatus("")
+                return@launch
+            }
+
+            // Fast path: directly connect to already-running sevensinsd without running su -c
+            if (cached.token.isNotBlank() && cached.containerName == targetContainer) {
                 val fastOk = daemon.fastConnect(targetUrl, cached.token)
                 if (fastOk) {
                     droidspaces.markFastConnected(targetContainer, targetUrl)
                     val bundledSha = withContext(Dispatchers.IO) { droidspaces.bundledDaemonSha() }
                     if (bundledSha.isNotBlank() && bundledSha != cached.deployedSha) {
-                        connectContainer(targetContainer, autoConfigure = true, silentToast = true)
+                        connectContainer(targetContainer, autoConfigure = false, silentToast = true)
                     }
                     return@launch
                 }
             }
 
+            // Fallback (reboot, stopped container, or no token cache yet): recover ONLY the user's selected container
             val st = droidspaces.refreshStatus(targetContainer)
-            val chosen = st.selectedContainer.ifBlank { targetContainer }
-            if (chosen != loaded.selectedContainer && chosen.isNotBlank()) {
-                val updated = loaded.copy(selectedContainer = chosen)
-                _prefs.value = updated
-                withContext(Dispatchers.IO) { prefsStore.savePrefs(updated) }
-            }
-            if (st.rootAvailable && st.binaryInstalled && chosen.isNotBlank()) {
-                connectContainer(chosen, autoConfigure = true, silentToast = true)
+            val exists = st.containers.any { it.name == targetContainer }
+            if (st.rootAvailable && st.binaryInstalled && exists) {
+                connectContainer(targetContainer, autoConfigure = true, silentToast = true)
             } else {
                 daemon.setConnecting(false)
             }
@@ -174,28 +177,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectContainer(name: String) {
-        val updated = _prefs.value.copy(selectedContainer = name)
+    fun setupAndConnectContainer(name: String, storageMode: AndroidStorageMode) {
+        if (name.isBlank()) return
+        val updatedMode = _prefs.value.copy(androidStorageMode = storageMode)
+        _prefs.value = updatedMode
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { prefsStore.savePrefs(updatedMode) }
+            connectContainer(name, autoConfigure = true, storageMode = storageMode)
+        }
+    }
+
+    fun updateAndroidStorageMode(mode: AndroidStorageMode) {
+        val current = _prefs.value
+        val updated = current.copy(androidStorageMode = mode)
         _prefs.value = updated
         viewModelScope.launch {
             withContext(Dispatchers.IO) { prefsStore.savePrefs(updated) }
-            connectContainer(name, autoConfigure = true)
+            val target = updated.selectedContainer
+            if (target.isBlank()) return@launch
+            val res = droidspaces.ensureDaemonReady(
+                containerName = target,
+                urlOverride = updated.daemonUrlOverride,
+                autoConfigureContainer = true,
+                storageMode = mode
+            )
+            res.onSuccess { conn ->
+                withContext(Dispatchers.IO) {
+                    prefsStore.saveDaemonCache(
+                        CachedDaemonSession(
+                            containerName = conn.containerName,
+                            baseUrl = conn.baseUrl,
+                            token = conn.token,
+                            deployedSha = conn.deployedSha
+                        )
+                    )
+                }
+                daemon.connect(conn.baseUrl, conn.token)
+                val modeLabel = when (mode) {
+                    AndroidStorageMode.OFF -> if (s().isId) "Mati (Terisolasi)" else "Off (Isolated)"
+                    AndroidStorageMode.READ_ONLY -> "Read-Only (/mnt/android)"
+                    AndroidStorageMode.READ_WRITE -> "Read-Write (/mnt/android)"
+                }
+                showToast(
+                    if (s().isId) "Akses storage Android: $modeLabel"
+                    else "Android storage access: $modeLabel"
+                )
+            }.onFailure { e ->
+                showToast(e.message ?: "Failed to update storage mode")
+            }
+        }
+    }
+
+    fun unlinkContainer() {
+        val updated = _prefs.value.copy(selectedContainer = "")
+        _prefs.value = updated
+        viewModelScope.launch {
+            daemon.disconnect()
+            withContext(Dispatchers.IO) {
+                prefsStore.clearDaemonCache()
+                prefsStore.savePrefs(updated)
+            }
+            droidspaces.refreshStatus("")
         }
     }
 
     fun connectContainer(
         name: String = _prefs.value.selectedContainer,
         autoConfigure: Boolean = true,
-        silentToast: Boolean = false
+        silentToast: Boolean = false,
+        storageMode: AndroidStorageMode = _prefs.value.androidStorageMode
     ) {
+        if (name.isBlank()) return
         viewModelScope.launch {
             val res = droidspaces.ensureDaemonReady(
                 containerName = name,
                 urlOverride = _prefs.value.daemonUrlOverride,
-                autoConfigureContainer = autoConfigure
+                autoConfigureContainer = autoConfigure,
+                storageMode = storageMode
             )
             res.onSuccess { conn ->
+                val updated = _prefs.value.copy(
+                    selectedContainer = conn.containerName,
+                    androidStorageMode = storageMode
+                )
+                _prefs.value = updated
                 withContext(Dispatchers.IO) {
+                    prefsStore.savePrefs(updated)
                     prefsStore.saveDaemonCache(
                         CachedDaemonSession(
                             containerName = conn.containerName,

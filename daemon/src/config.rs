@@ -119,13 +119,10 @@ impl DaemonPaths {
     }
 
     pub fn default_workspace(&self) -> PathBuf {
-        let sdcard = PathBuf::from("/storage/emulated/0");
-        if sdcard.is_dir() {
-            return sdcard;
-        }
-        let sdcard_link = PathBuf::from("/sdcard");
-        if sdcard_link.is_dir() {
-            return sdcard_link;
+        let ws = self.home_dir.join("workspace");
+        let _ = fs::create_dir_all(&ws);
+        if ws.is_dir() {
+            return ws;
         }
         self.home_dir.clone()
     }

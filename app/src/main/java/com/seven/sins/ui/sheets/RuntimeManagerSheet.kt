@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.seven.sins.engine.AndroidStorageMode
 import com.seven.sins.engine.ContainerRuntimeState
 import com.seven.sins.engine.DroidspacesStatus
 import com.seven.sins.engine.RuntimeComponentStatus
@@ -71,14 +74,16 @@ import com.seven.sins.ui.theme.m3SegmentedShape
 fun ContainerToolsBottomSheet(
     dsStatus: DroidspacesStatus,
     runtimeState: ContainerRuntimeState,
+    androidStorageMode: AndroidStorageMode,
     connected: Boolean,
     strings: UiStrings,
     onDismiss: () -> Unit,
     onRefreshDroidspaces: () -> Unit,
-    onSelectContainer: (String) -> Unit,
     onConnectContainer: (String) -> Unit,
     onStartContainer: (String) -> Unit,
     onStopContainer: (String) -> Unit,
+    onUpdateStorageMode: (AndroidStorageMode) -> Unit,
+    onUnlinkContainer: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallComponent: (String) -> Unit,
     onUpdateAll: () -> Unit,
@@ -88,6 +93,58 @@ fun ContainerToolsBottomSheet(
     val appFont = LocalAppFontFamily.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var customAptInput by remember { mutableStateOf("") }
+    var viewedName by remember(dsStatus.selectedContainer, dsStatus.containers) {
+        mutableStateOf(
+            dsStatus.selectedContainer.ifBlank {
+                dsStatus.containers.firstOrNull()?.name.orEmpty()
+            }
+        )
+    }
+    var confirmRwDialog by remember { mutableStateOf(false) }
+
+    if (confirmRwDialog) {
+        AlertDialog(
+            onDismissRequest = { confirmRwDialog = false },
+            containerColor = colors.bgSurface,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            title = {
+                Text(
+                    text = if (strings.isId) "Izinkan Akses Tulis Storage HP?" else "Allow Write Access to Android Storage?",
+                    fontFamily = appFont,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = if (strings.isId)
+                        "Mode Read-Write mengizinkan agent mengubah/menghapus file di /mnt/android (/storage/emulated/0). Container akan restart singkat untuk menerapkan mount baru."
+                    else
+                        "Read-Write mode allows agents to modify or delete files in /mnt/android (/storage/emulated/0). The container will restart briefly to apply the new mount.",
+                    fontFamily = appFont,
+                    fontSize = 13.5.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRwDialog = false
+                    onUpdateStorageMode(AndroidStorageMode.READ_WRITE)
+                }) {
+                    Text(
+                        text = if (strings.isId) "Izinkan RW" else "Allow RW",
+                        color = colors.warning,
+                        fontFamily = appFont,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRwDialog = false }) {
+                    Text(strings.cancel, color = colors.textSecondary, fontFamily = appFont)
+                }
+            }
+        )
+    }
 
     val agents = remember(runtimeState.components) {
         runtimeState.components.filter { it.kind == "agent" }
@@ -227,7 +284,8 @@ fun ContainerToolsBottomSheet(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                val activeContainer = dsStatus.containers.find { it.name == dsStatus.selectedContainer }
+                val isViewingActive = viewedName.isNotBlank() && viewedName == dsStatus.selectedContainer
+                val viewedContainer = dsStatus.containers.find { it.name == viewedName }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -236,13 +294,13 @@ fun ContainerToolsBottomSheet(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(13.dp))
-                            .background(if (connected) colors.accentSurface else colors.bgElevated),
+                            .background(if (connected && isViewingActive) colors.accentSurface else colors.bgElevated),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Outlined.Dns,
                             null,
-                            tint = if (connected) colors.accent else colors.textSecondary,
+                            tint = if (connected && isViewingActive) colors.accent else colors.textSecondary,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -252,7 +310,7 @@ fun ContainerToolsBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = activeContainer?.name ?: dsStatus.selectedContainer.ifBlank { "None" },
+                                text = viewedContainer?.name ?: viewedName.ifBlank { "None" },
                                 fontFamily = appFont,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 15.5.sp,
@@ -260,25 +318,30 @@ fun ContainerToolsBottomSheet(
                             )
                             Text(
                                 text = when {
-                                    connected -> "DAEMON LIVE"
-                                    activeContainer?.running == true -> "RUNNING"
+                                    connected && isViewingActive -> "DAEMON LIVE"
+                                    viewedContainer?.running == true -> "RUNNING"
                                     else -> "STOPPED"
                                 },
                                 fontFamily = appFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp,
-                                color = if (connected) colors.onAccent else colors.textSecondary,
+                                color = if (connected && isViewingActive) colors.onAccent else colors.textSecondary,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(7.dp))
-                                    .background(if (connected) colors.accent else colors.bgElevated)
+                                    .background(if (connected && isViewingActive) colors.accent else colors.bgElevated)
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
                         val meta = buildString {
-                            if (runtimeState.osPretty.isNotBlank()) append(runtimeState.osPretty)
-                            else if (activeContainer != null) append(activeContainer.os)
-                            if (runtimeState.daemonVersion.isNotBlank()) append(" · sevensinsd v${runtimeState.daemonVersion}")
-                            if (runtimeState.storageMounted || activeContainer?.androidStorage == true) append(" · /sdcard")
+                            if (isViewingActive && runtimeState.osPretty.isNotBlank()) append(runtimeState.osPretty)
+                            else if (viewedContainer != null) append(viewedContainer.os)
+                            if (isViewingActive && runtimeState.daemonVersion.isNotBlank()) append(" · sevensinsd v${runtimeState.daemonVersion}")
+                            val sm = viewedContainer?.storageMode ?: androidStorageMode
+                            when (sm) {
+                                AndroidStorageMode.READ_ONLY -> append(" · Android RO")
+                                AndroidStorageMode.READ_WRITE -> append(" · Android RW")
+                                AndroidStorageMode.OFF -> append(" · Isolated")
+                            }
                         }
                         if (meta.isNotBlank()) {
                             Text(
@@ -301,12 +364,12 @@ fun ContainerToolsBottomSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         dsStatus.containers.forEach { c ->
-                            val selected = c.name == dsStatus.selectedContainer
+                            val selected = c.name == viewedName
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (selected) colors.accent else colors.bgElevated)
-                                    .clickable(enabled = !dsStatus.busy) { onSelectContainer(c.name) }
+                                    .clickable(enabled = !dsStatus.busy) { viewedName = c.name }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -345,26 +408,32 @@ fun ContainerToolsBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val targetName = dsStatus.selectedContainer.ifBlank { "7sins" }
+                    val targetName = viewedName
+                    val primaryLabel = when {
+                        !isViewingActive && targetName.isNotBlank() ->
+                            if (strings.isId) "Pakai $targetName" else "Switch to $targetName"
+                        connected -> "Sync Daemon"
+                        else -> "Deploy & Connect"
+                    }
                     TonalPillButton(
                         icon = Icons.Outlined.CloudDownload,
-                        label = if (connected) "Sync Daemon" else "Deploy & Connect",
+                        label = primaryLabel,
                         containerColor = colors.accent,
                         contentColor = colors.onAccent,
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (!dsStatus.busy) onConnectContainer(targetName)
+                        if (!dsStatus.busy && targetName.isNotBlank()) onConnectContainer(targetName)
                     }
-                    if (activeContainer?.running == true) {
+                    if (viewedContainer?.running == true) {
                         TonalPillButton(
                             icon = Icons.Outlined.Stop,
                             label = "Stop",
                             containerColor = colors.bgElevated,
                             contentColor = colors.textPrimary
                         ) {
-                            if (!dsStatus.busy) onStopContainer(targetName)
+                            if (!dsStatus.busy && targetName.isNotBlank()) onStopContainer(targetName)
                         }
-                    } else {
+                    } else if (targetName.isNotBlank()) {
                         TonalPillButton(
                             icon = Icons.Outlined.PlayArrow,
                             label = "Start",
@@ -372,6 +441,80 @@ fun ContainerToolsBottomSheet(
                             contentColor = colors.textPrimary
                         ) {
                             if (!dsStatus.busy) onStartContainer(targetName)
+                        }
+                    }
+                }
+
+                if (dsStatus.selectedContainer.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.bgElevated)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (strings.isId) "Akses Storage HP (/mnt/android)" else "Android Storage (/mnt/android)",
+                                fontFamily = appFont,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.5.sp,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = if (strings.isId) "Ganti / Lepas" else "Unlink",
+                                fontFamily = appFont,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                                modifier = Modifier
+                                    .clickable(enabled = !dsStatus.busy) {
+                                        onDismiss()
+                                        onUnlinkContainer()
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                AndroidStorageMode.OFF to (if (strings.isId) "Mati" else "Off"),
+                                AndroidStorageMode.READ_ONLY to "Read-Only",
+                                AndroidStorageMode.READ_WRITE to "Read-Write"
+                            ).forEach { (mode, label) ->
+                                val active = androidStorageMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) colors.accent else colors.bgSurface)
+                                        .clickable(enabled = !dsStatus.busy && !active) {
+                                            if (mode == AndroidStorageMode.READ_WRITE) {
+                                                confirmRwDialog = true
+                                            } else {
+                                                onUpdateStorageMode(mode)
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontFamily = appFont,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.5.sp,
+                                        color = if (active) colors.onAccent else colors.textPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }

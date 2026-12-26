@@ -74,6 +74,8 @@ data class ContainerRuntimeState(
     val components: List<RuntimeComponentStatus> = emptyList()
 )
 
+enum class AndroidStorageMode { OFF, READ_ONLY, READ_WRITE }
+
 data class DroidspacesContainer(
     val name: String,
     val hostname: String = "",
@@ -84,11 +86,13 @@ data class DroidspacesContainer(
     val natIp: String = "",
     val portForwards: String = "",
     val androidStorage: Boolean = false,
+    val storageMode: AndroidStorageMode = AndroidStorageMode.OFF,
     val ramUsedKb: Long = 0L,
     val uptime: String = ""
 )
 
 data class DroidspacesStatus(
+    val scanned: Boolean = false,
     val rootAvailable: Boolean = false,
     val binaryInstalled: Boolean = false,
     val selectedContainer: String = "",
@@ -240,7 +244,8 @@ data class UserPrefs(
     val colorPalette: ColorPalette = ColorPalette.PERIWINKLE,
     val language: AppLang = AppLang.AUTO,
     val fontChoice: FontChoice = FontChoice.SYSTEM,
-    val selectedContainer: String = "7sins",
+    val selectedContainer: String = "",
+    val androidStorageMode: AndroidStorageMode = AndroidStorageMode.READ_ONLY,
     val daemonUrlOverride: String = ""
 )
 

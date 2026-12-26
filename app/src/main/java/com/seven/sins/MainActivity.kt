@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.sins.engine.ThemeMode
 import com.seven.sins.ui.components.RefreshVeilOverlay
 import com.seven.sins.ui.screens.ClaudeChatScreen
+import com.seven.sins.ui.screens.ContainerSetupScreen
 import com.seven.sins.ui.screens.InAppLoginScreen
 import com.seven.sins.ui.theme.ClaudeTheme
 import com.seven.sins.ui.theme.LocalAppFontFamily
@@ -193,6 +194,14 @@ class MainActivity : ComponentActivity() {
                             onSubmitManualCode = { vm.submitOAuthCode(it) },
                             onCancelLogin = { vm.cancelOAuthLogin() }
                         )
+                    } else if (prefs.selectedContainer.isBlank() && !engineState.connected && !engineState.connecting) {
+                        ContainerSetupScreen(
+                            dsStatus = dsStatus,
+                            initialStorageMode = prefs.androidStorageMode,
+                            strings = strings,
+                            onRefresh = { vm.refreshDroidspaces() },
+                            onSetupConnect = { name, mode -> vm.setupAndConnectContainer(name, mode) }
+                        )
                     } else {
                         ClaudeChatScreen(
                             state = engineState,
@@ -213,10 +222,11 @@ class MainActivity : ComponentActivity() {
                             loadFilePreview = { vm.loadFilePreview(it) },
                             onSelectAgent = { vm.selectAgent(it) },
                             onRefreshDroidspaces = { vm.refreshDroidspaces() },
-                            onSelectContainer = { vm.selectContainer(it) },
                             onConnectContainer = { vm.connectContainer(it) },
                             onStartContainer = { vm.startContainer(it) },
                             onStopContainer = { vm.stopContainer(it) },
+                            onUpdateStorageMode = { vm.updateAndroidStorageMode(it) },
+                            onUnlinkContainer = { vm.unlinkContainer() },
                             onRefreshRuntimeStatus = { vm.refreshRuntimeStatus() },
                             onCheckRuntimeUpdates = { vm.checkRuntimeUpdates() },
                             onInstallRuntimeComponent = { vm.installRuntimeComponent(it) },

@@ -339,13 +339,13 @@ pub async fn build_runtime_snapshot(
         });
     }
 
+    let storage_mounted = detect_android_storage_mounted();
     RuntimeSnapshot {
         daemon_version: DAEMON_VERSION.to_string(),
         os_pretty: read_os_pretty(),
         kernel,
         arch,
-        storage_mounted: Path::new("/storage/emulated/0").is_dir()
-            || Path::new("/sdcard").is_dir(),
+        storage_mounted,
         checked_at: cache.checked_at,
         busy,
         active_task,
@@ -353,6 +353,21 @@ pub async fn build_runtime_snapshot(
         status_message,
         components,
     }
+}
+
+fn detect_android_storage_mounted() -> bool {
+    if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
+        for line in mounts.lines() {
+            let mut parts = line.split_whitespace();
+            let _dev = parts.next();
+            if let Some(target) = parts.next() {
+                if matches!(target, "/mnt/android" | "/storage/emulated/0" | "/sdcard") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 async fn fetch_github_latest_tag(http: &Client, repo: &str) -> Option<String> {

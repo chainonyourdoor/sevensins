@@ -37,7 +37,10 @@ class PrefsStore(context: Context) {
                     AppLang.valueOf(j.optString("language", "AUTO"))
                 }.getOrDefault(AppLang.AUTO),
                 fontChoice = font,
-                selectedContainer = j.optString("selectedContainer", "7sins").ifBlank { "7sins" },
+                selectedContainer = j.optString("selectedContainer", "").trim(),
+                androidStorageMode = runCatching {
+                    AndroidStorageMode.valueOf(j.optString("androidStorageMode", "READ_ONLY"))
+                }.getOrDefault(AndroidStorageMode.READ_ONLY),
                 daemonUrlOverride = j.optString("daemonUrlOverride", "").trim()
             )
         } catch (t: Throwable) {
@@ -56,6 +59,7 @@ class PrefsStore(context: Context) {
                 put("language", prefs.language.name)
                 put("fontChoice", prefs.fontChoice.name)
                 put("selectedContainer", prefs.selectedContainer)
+                put("androidStorageMode", prefs.androidStorageMode.name)
                 put("daemonUrlOverride", prefs.daemonUrlOverride)
             }
             val tmp = File(stateDir, ".prefs.tmp.${System.nanoTime()}")
@@ -103,5 +107,9 @@ class PrefsStore(context: Context) {
         } catch (t: Throwable) {
             Log.w(TAG, "saveDaemonCache error", t)
         }
+    }
+
+    fun clearDaemonCache() = synchronized(lock) {
+        runCatching { daemonCacheFile.delete() }
     }
 }

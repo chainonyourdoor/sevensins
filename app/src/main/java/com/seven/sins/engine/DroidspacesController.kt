@@ -27,6 +27,8 @@ class DroidspacesController(private val context: Context) {
         private const val DS_BIN = "/data/local/Droidspaces/bin/droidspaces"
         private const val DS_CONTAINERS_DIR = "/data/local/Droidspaces/Containers"
         private const val DAEMON_PORT = 8787
+        private const val ANDROID_STORAGE_SRC = "/storage/emulated/0"
+        private const val ANDROID_STORAGE_DEST = "/mnt/android"
         private const val ASSET_DAEMON = "daemon/sevensinsd"
         private const val ASSET_DAEMON_SHA = "daemon/sevensinsd.sha256"
         private val VALID_NAME = Regex("^[A-Za-z0-9._-]+$")
@@ -105,6 +107,7 @@ WantedBy=multi-user.target
     fun markFastConnected(containerName: String, url: String) {
         _status.update {
             it.copy(
+                scanned = true,
                 rootAvailable = true,
                 binaryInstalled = true,
                 selectedContainer = containerName,
@@ -115,6 +118,20 @@ WantedBy=multi-user.target
                 error = null
             )
         }
+    }
+
+    private fun parseStorageMode(cfg: Map<String, String>, legacyAndroidStorage: Boolean): AndroidStorageMode {
+        val rawBinds = (cfg["bind_mounts"] ?: "").trim()
+        val binds = rawBinds.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val androidBind = binds.firstOrNull { spec ->
+            val parts = spec.split(':')
+            parts.size >= 2 && parts[1] == ANDROID_STORAGE_DEST
+        }
+        if (androidBind != null) {
+            val flags = androidBind.split(':').drop(2).map { it.lowercase() }
+            return if ("ro" in flags) AndroidStorageMode.READ_ONLY else AndroidStorageMode.READ_WRITE
+        }
+        return if (legacyAndroidStorage) AndroidStorageMode.READ_WRITE else AndroidStorageMode.OFF
     }
 
     private fun parseKeyValueConfig(text: String): Map<String, String> {
@@ -134,6 +151,7 @@ WantedBy=multi-user.target
         val rootCheck = runSu("id -u", 8)
         if (rootCheck.code != 0 || rootCheck.stdout.trim() != "0") {
             val st = DroidspacesStatus(
+                scanned = true,
                 rootAvailable = false,
                 binaryInstalled = false,
                 selectedContainer = preferredContainer,
@@ -146,6 +164,7 @@ WantedBy=multi-user.target
         val binCheck = runSu("[ -x $DS_BIN ] && echo OK", 8)
         if (!binCheck.stdout.contains("OK")) {
             val st = DroidspacesStatus(
+                scanned = true,
                 rootAvailable = true,
                 binaryInstalled = false,
                 selectedContainer = preferredContainer,
@@ -210,6 +229,7 @@ WantedBy=multi-user.target
                 }
             }
 
+            val storageMode = parseStorageMode(cfg, androidStorage)
             DroidspacesContainer(
                 name = name,
                 hostname = cfg["hostname"] ?: runObj?.optString("hostname", name) ?: name,
@@ -219,23 +239,18 @@ WantedBy=multi-user.target
                 netMode = netMode,
                 natIp = natIp,
                 portForwards = portForwards,
-                androidStorage = androidStorage,
+                androidStorage = storageMode != AndroidStorageMode.OFF,
+                storageMode = storageMode,
                 ramUsedKb = ramUsedKb,
                 uptime = uptime
             )
         }
 
-        val chosen = when {
-            containers.any { it.name == preferredContainer } -> preferredContainer
-            containers.any { it.running } -> containers.first { it.running }.name
-            containers.isNotEmpty() -> containers.first().name
-            else -> preferredContainer
-        }
-
         val next = _status.value.copy(
+            scanned = true,
             rootAvailable = true,
             binaryInstalled = true,
-            selectedContainer = chosen,
+            selectedContainer = preferredContainer,
             containers = containers,
             error = null
         )
@@ -294,9 +309,9 @@ WantedBy=multi-user.target
         }
     }
 
-    private fun ensureContainerConfig(name: String, enableStorage: Boolean): Boolean {
+    private fun ensureContainerConfig(name: String, storageMode: AndroidStorageMode): Boolean {
         val cfgPath = "$DS_CONTAINERS_DIR/$name/container.config"
-        val raw = runSu("cat $cfgPath 2>/dev/null || true", 8).stdout
+        val raw = runSu("cat '$cfgPath' 2>/dev/null || true", 8).stdout
         if (raw.isBlank()) return false
 
         val lines = raw.lines().toMutableList()
@@ -320,10 +335,40 @@ WantedBy=multi-user.target
             }
         }
 
-        if (enableStorage && map["enable_android_storage"] != "1") {
+        // Keep legacy unrestricted enable_android_storage disabled; control /mnt/android via explicit ro/rw bind mount
+        if (map["enable_android_storage"] == "1") {
             val idx = lines.indexOfFirst { it.trim().startsWith("enable_android_storage=") }
-            if (idx >= 0) lines[idx] = "enable_android_storage=1"
-            else lines.add("enable_android_storage=1")
+            if (idx >= 0) lines[idx] = "enable_android_storage=0"
+            changed = true
+        }
+
+        val existingBinds = (map["bind_mounts"] ?: "").trim()
+        val bindList = existingBinds
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .filterNot { spec ->
+                val parts = spec.split(':')
+                parts.size >= 2 && parts[1] == ANDROID_STORAGE_DEST
+            }
+            .toMutableList()
+
+        when (storageMode) {
+            AndroidStorageMode.OFF -> Unit
+            AndroidStorageMode.READ_ONLY -> bindList.add("$ANDROID_STORAGE_SRC:$ANDROID_STORAGE_DEST:ro")
+            AndroidStorageMode.READ_WRITE -> bindList.add("$ANDROID_STORAGE_SRC:$ANDROID_STORAGE_DEST:rw")
+        }
+
+        val newBindsVal = bindList.joinToString(",")
+        if (newBindsVal != existingBinds) {
+            val idx = lines.indexOfFirst { it.trim().startsWith("bind_mounts=") }
+            if (newBindsVal.isEmpty()) {
+                if (idx >= 0) lines.removeAt(idx)
+            } else if (idx >= 0) {
+                lines[idx] = "bind_mounts=$newBindsVal"
+            } else {
+                lines.add("bind_mounts=$newBindsVal")
+            }
             changed = true
         }
 
@@ -340,7 +385,8 @@ WantedBy=multi-user.target
     suspend fun ensureDaemonReady(
         containerName: String,
         urlOverride: String = "",
-        autoConfigureContainer: Boolean = true
+        autoConfigureContainer: Boolean = true,
+        storageMode: AndroidStorageMode = AndroidStorageMode.READ_ONLY
     ): Result<DaemonConnectionInfo> = opMutex.withLock {
         withContext(Dispatchers.IO) {
             if (!isValidName(containerName)) {
@@ -370,7 +416,7 @@ WantedBy=multi-user.target
                 }
 
                 val configChanged = if (autoConfigureContainer) {
-                    ensureContainerConfig(containerName, enableStorage = true)
+                    ensureContainerConfig(containerName, storageMode = storageMode)
                 } else {
                     false
                 }
