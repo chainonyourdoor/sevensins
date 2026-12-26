@@ -206,7 +206,7 @@ WantedBy=multi-user.target
             var netMode = cfg["net_mode"] ?: "nat"
             var natIp = cfg["static_nat_ip"] ?: ""
             var portForwards = cfg["port_forwards"] ?: ""
-            var androidStorage = cfg["enable_android_storage"] == "1"
+            var androidStorage = (cfg["enable_android_storage"] ?: "").lowercase() in setOf("1", "true", "yes", "on")
             var ramUsedKb = runObj?.optLong("ram_used_kb", 0L) ?: 0L
             var uptime = runObj?.optString("uptime", "") ?: ""
             var pid = runObj?.optInt("pid", 0) ?: 0
@@ -336,9 +336,13 @@ WantedBy=multi-user.target
         }
 
         // Keep legacy unrestricted enable_android_storage disabled; control /mnt/android via explicit ro/rw bind mount
-        if (map["enable_android_storage"] == "1") {
-            val idx = lines.indexOfFirst { it.trim().startsWith("enable_android_storage=") }
-            if (idx >= 0) lines[idx] = "enable_android_storage=0"
+        val legacyStorageVal = (map["enable_android_storage"] ?: "").lowercase()
+        if (legacyStorageVal in setOf("1", "true", "yes", "on")) {
+            for (i in lines.indices) {
+                if (lines[i].trim().startsWith("enable_android_storage=")) {
+                    lines[i] = "enable_android_storage=0"
+                }
+            }
             changed = true
         }
 
