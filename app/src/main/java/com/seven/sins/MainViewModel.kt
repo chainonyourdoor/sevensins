@@ -526,6 +526,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    suspend fun discoverProviderModels(
+        id: String?,
+        apiMode: ProviderApiMode,
+        baseUrl: String,
+        apiKey: String
+    ): ProviderTestResult {
+        return daemon.discoverProviderModels(id, apiMode, baseUrl, apiKey).getOrElse {
+            ProviderTestResult(ok = false, statusCode = 0, latencyMs = 0, message = it.message ?: "Fetch failed")
+        }
+    }
+
     fun refreshQuota() {
         viewModelScope.launch { daemon.refreshAgyQuota() }
     }

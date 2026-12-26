@@ -803,21 +803,42 @@ class DaemonClient(private val context: Context) {
     suspend fun testProvider(id: String): Result<ProviderTestResult> {
         val enc = URLEncoder.encode(id, "UTF-8")
         return postJson("/api/providers/$enc/test").map { res ->
-            val models = mutableListOf<String>()
-            res.optJSONArray("discovered_models")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val m = arr.optString(i, "")
-                    if (m.isNotBlank()) models.add(m)
-                }
-            }
-            ProviderTestResult(
-                ok = res.optBoolean("ok", false),
-                statusCode = res.optInt("status_code", 0),
-                latencyMs = res.optLong("latency_ms", 0L),
-                discoveredModels = models,
-                message = res.optString("message", "")
-            )
+            parseProviderTestResult(res)
         }
+    }
+
+    suspend fun discoverProviderModels(
+        id: String?,
+        apiMode: ProviderApiMode,
+        baseUrl: String,
+        apiKey: String
+    ): Result<ProviderTestResult> {
+        val body = JSONObject().apply {
+            if (!id.isNullOrBlank()) put("id", id)
+            put("api_mode", apiMode.wireName)
+            put("base_url", baseUrl)
+            put("api_key", apiKey)
+        }
+        return postJson("/api/providers/discover", body).map { res ->
+            parseProviderTestResult(res)
+        }
+    }
+
+    private fun parseProviderTestResult(res: JSONObject): ProviderTestResult {
+        val models = mutableListOf<String>()
+        res.optJSONArray("discovered_models")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val m = arr.optString(i, "")
+                if (m.isNotBlank()) models.add(m)
+            }
+        }
+        return ProviderTestResult(
+            ok = res.optBoolean("ok", false),
+            statusCode = res.optInt("status_code", 0),
+            latencyMs = res.optLong("latency_ms", 0L),
+            discoveredModels = models,
+            message = res.optString("message", "")
+        )
     }
 
     suspend fun refreshRuntimeStatus() {

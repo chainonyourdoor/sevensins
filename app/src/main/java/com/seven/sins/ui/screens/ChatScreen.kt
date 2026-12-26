@@ -1,9 +1,11 @@
 package com.seven.sins.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -51,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -96,6 +99,7 @@ import com.seven.sins.engine.SessionSummary
 import com.seven.sins.engine.ThemeMode
 import com.seven.sins.engine.UserPrefs
 import com.seven.sins.media.VoiceRecordState
+import com.seven.sins.ui.components.AppPage
 import com.seven.sins.ui.components.AssistantMessageBlock
 import com.seven.sins.ui.components.ClaudeComposer
 import com.seven.sins.ui.components.ClaudeSparkMark
@@ -103,14 +107,14 @@ import com.seven.sins.ui.components.LiveActivityIndicator
 import com.seven.sins.ui.components.PermissionApprovalCard
 import com.seven.sins.ui.components.UserMessageBubble
 import com.seven.sins.ui.sheets.AttachBottomSheet
-import com.seven.sins.ui.sheets.ContainerToolsBottomSheet
+import com.seven.sins.ui.sheets.ContainerToolsPage
 import com.seven.sins.ui.sheets.FilePreviewDialog
 import com.seven.sins.ui.sheets.ImageLightboxDialog
-import com.seven.sins.ui.sheets.MemoryBottomSheet
+import com.seven.sins.ui.sheets.MemoryPage
 import com.seven.sins.ui.sheets.ModelConfigBottomSheet
-import com.seven.sins.ui.sheets.ProvidersBottomSheet
+import com.seven.sins.ui.sheets.ProvidersPage
 import com.seven.sins.ui.sheets.QuotaBottomSheet
-import com.seven.sins.ui.sheets.SettingsBottomSheet
+import com.seven.sins.ui.sheets.SettingsPage
 import com.seven.sins.ui.sheets.WorkspaceBottomSheet
 import com.seven.sins.ui.theme.JetBrainsMonoFamily
 import com.seven.sins.ui.theme.LocalAppFontFamily
@@ -155,6 +159,7 @@ fun ClaudeChatScreen(
     onDeleteProvider: (String) -> Unit,
     onActivateProvider: (String) -> Unit,
     onTestProvider: suspend (String) -> ProviderTestResult,
+    onDiscoverProviderModels: suspend (String?, ProviderApiMode, String, String) -> ProviderTestResult,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     onNewChat: () -> Unit,
@@ -201,16 +206,25 @@ fun ClaudeChatScreen(
     var showModelSheet by remember { mutableStateOf(false) }
     var showQuotaSheet by remember { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
-    var showAccountsSheet by remember { mutableStateOf(false) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
-    var showRuntimeSheet by remember { mutableStateOf(false) }
-    var showMemorySheet by remember { mutableStateOf(false) }
+    val pageStack = remember { mutableStateListOf<AppPage>() }
     var activeFilePreview by remember { mutableStateOf<FilePreviewData?>(null) }
     var activeLightbox by remember { mutableStateOf<Pair<String, String>?>(null) }
 
+    fun openPage(page: AppPage) {
+        if (page == AppPage.CONTAINER_TOOLS) onRefreshRuntimeStatus()
+        if (pageStack.lastOrNull() != page) {
+            pageStack.add(page)
+        }
+    }
+
+    fun popPage() {
+        if (pageStack.isNotEmpty()) {
+            pageStack.removeAt(pageStack.lastIndex)
+        }
+    }
+
     val anyOverlayOpen = showAttachSheet || showModelSheet || showQuotaSheet ||
-        showWorkspaceSheet || showAccountsSheet || showSettingsSheet ||
-        showRuntimeSheet || showMemorySheet || activeFilePreview != null || activeLightbox != null
+        showWorkspaceSheet || pageStack.isNotEmpty() || activeFilePreview != null || activeLightbox != null
     val focusSink = remember { FocusRequester() }
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
     val isDrawerOpen = drawerState.targetValue == DrawerValue.Open
@@ -353,81 +367,6 @@ fun ClaudeChatScreen(
             onSelectPath = onSelectWorkspace
         )
     }
-    if (showAccountsSheet) {
-        ProvidersBottomSheet(
-            providers = providers,
-            agyProfiles = state.profiles,
-            strings = strings,
-            onDismiss = { showAccountsSheet = false },
-            onSaveProvider = onSaveProvider,
-            onDeleteProvider = onDeleteProvider,
-            onActivateProvider = onActivateProvider,
-            onTestProvider = onTestProvider,
-            onSwitchAgyAccount = onSwitchAccount,
-            onLoginAgyAccount = onLoginAccount,
-            onLogoutAgyAccount = onLogoutAccount,
-            onBackupAgyVault = onBackupAgyVault,
-            onRestoreAgyVault = onRestoreAgyVault
-        )
-    }
-    if (showSettingsSheet) {
-        SettingsBottomSheet(
-            prefs = prefs,
-            dsStatus = dsStatus,
-            runtimeState = runtimeState,
-            connected = state.connected,
-            providersCount = providers.size,
-            autoApprove = state.autoApprove,
-            uploadsBytes = uploadsBytes,
-            hasAllFilesAccess = hasAllFilesAccess,
-            strings = strings,
-            onDismiss = { showSettingsSheet = false },
-            onOpenContainerManager = {
-                onRefreshRuntimeStatus()
-                showRuntimeSheet = true
-            },
-            onOpenProviders = {
-                showAccountsSheet = true
-            },
-            onUpdatePrefs = onUpdateDisplayPrefs,
-            onUpdateDaemonUrlOverride = onUpdateDaemonUrlOverride,
-            onToggleAutoApprove = onToggleAutoApprove,
-            onRequestStorageAccess = onRequestStorageAccess,
-            onClearUploads = onClearUploads,
-            onRestartEngine = onRestartEngine
-        )
-    }
-    if (showRuntimeSheet) {
-        ContainerToolsBottomSheet(
-            dsStatus = dsStatus,
-            runtimeState = runtimeState,
-            androidStorageMode = prefs.androidStorageMode,
-            connected = state.connected,
-            strings = strings,
-            onDismiss = { showRuntimeSheet = false },
-            onRefreshDroidspaces = onRefreshDroidspaces,
-            onConnectContainer = onConnectContainer,
-            onStartContainer = onStartContainer,
-            onStopContainer = onStopContainer,
-            onUpdateStorageMode = onUpdateStorageMode,
-            onUnlinkContainer = onUnlinkContainer,
-            onCheckUpdates = onCheckRuntimeUpdates,
-            onInstallComponent = onInstallRuntimeComponent,
-            onUpdateAll = onUpdateAllRuntime,
-            onInstallCustomApt = onInstallCustomApt
-        )
-    }
-    if (showMemorySheet) {
-        MemoryBottomSheet(
-            memoryState = memoryState,
-            strings = strings,
-            onDismiss = { showMemorySheet = false },
-            onToggleEnabled = onToggleMemory,
-            onAddMemory = onAddMemory,
-            onDeleteMemory = onDeleteMemory,
-            onClearAll = onClearMemories
-        )
-    }
     activeFilePreview?.let { preview ->
         FilePreviewDialog(preview = preview, onDismiss = { activeFilePreview = null })
     }
@@ -480,7 +419,7 @@ fun ClaudeChatScreen(
                     },
                     onOpenMemory = {
                         scope.launch { drawerState.close() }
-                        showMemorySheet = true
+                        openPage(AppPage.MEMORY)
                     },
                     onOpenQuota = {
                         scope.launch { drawerState.close() }
@@ -488,16 +427,15 @@ fun ClaudeChatScreen(
                     },
                     onOpenProviders = {
                         scope.launch { drawerState.close() }
-                        showAccountsSheet = true
+                        openPage(AppPage.PROVIDERS)
                     },
                     onOpenContainerTools = {
                         scope.launch { drawerState.close() }
-                        onRefreshRuntimeStatus()
-                        showRuntimeSheet = true
+                        openPage(AppPage.CONTAINER_TOOLS)
                     },
                     onOpenSettings = {
                         scope.launch { drawerState.close() }
-                        showSettingsSheet = true
+                        openPage(AppPage.SETTINGS)
                     }
                 )
             }
@@ -558,7 +496,7 @@ fun ClaudeChatScreen(
                     if (state.messages.isEmpty()) {
                         IconButton(onClick = {
                             dismissInputFocus()
-                            showMemorySheet = true
+                            openPage(AppPage.MEMORY)
                         }) {
                             Icon(
                                 imageVector = Icons.Outlined.Psychology,
@@ -608,10 +546,7 @@ fun ClaudeChatScreen(
                             .padding(horizontal = 14.dp, vertical = 4.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .background(if (dsStatus.busy || runtimeState.busy) colors.heroContainer else colors.bgSurface)
-                            .clickable {
-                                onRefreshRuntimeStatus()
-                                showRuntimeSheet = true
-                            }
+                            .clickable { openPage(AppPage.CONTAINER_TOOLS) }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -666,8 +601,7 @@ fun ClaudeChatScreen(
                                     if (!state.connected && !dsStatus.busy) {
                                         onConnectContainer(dsStatus.selectedContainer.ifBlank { prefs.selectedContainer })
                                     } else {
-                                        onRefreshRuntimeStatus()
-                                        showRuntimeSheet = true
+                                        openPage(AppPage.CONTAINER_TOOLS)
                                     }
                                 }
                                 .padding(horizontal = 11.dp, vertical = 5.dp)
@@ -777,11 +711,10 @@ fun ClaudeChatScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 WelcomeQuickChip(Icons.Outlined.Key, colors.accent, "Providers") {
-                                    showAccountsSheet = true
+                                    openPage(AppPage.PROVIDERS)
                                 }
                                 WelcomeQuickChip(Icons.Outlined.Dns, colors.accent, "Container") {
-                                    onRefreshRuntimeStatus()
-                                    showRuntimeSheet = true
+                                    openPage(AppPage.CONTAINER_TOOLS)
                                 }
                                 WelcomeQuickChip(Icons.Outlined.History, colors.accent, strings.historyChip) {
                                     scope.launch {
@@ -933,6 +866,84 @@ fun ClaudeChatScreen(
                 )
             }
         }
+        }
+
+        AnimatedContent(
+            targetState = pageStack.lastOrNull(),
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "subpage_nav"
+        ) { currentPage ->
+            when (currentPage) {
+                AppPage.SETTINGS -> SettingsPage(
+                    prefs = prefs,
+                    dsStatus = dsStatus,
+                    runtimeState = runtimeState,
+                    connected = state.connected,
+                    providersCount = providers.size,
+                    memoryCount = memoryState.items.size,
+                    autoApprove = state.autoApprove,
+                    uploadsBytes = uploadsBytes,
+                    hasAllFilesAccess = hasAllFilesAccess,
+                    strings = strings,
+                    onBack = { popPage() },
+                    onOpenContainerManager = { openPage(AppPage.CONTAINER_TOOLS) },
+                    onOpenProviders = { openPage(AppPage.PROVIDERS) },
+                    onOpenMemory = { openPage(AppPage.MEMORY) },
+                    onUpdatePrefs = onUpdateDisplayPrefs,
+                    onUpdateDaemonUrlOverride = onUpdateDaemonUrlOverride,
+                    onToggleAutoApprove = onToggleAutoApprove,
+                    onRequestStorageAccess = onRequestStorageAccess,
+                    onClearUploads = onClearUploads,
+                    onRestartEngine = onRestartEngine
+                )
+                AppPage.CONTAINER_TOOLS -> ContainerToolsPage(
+                    dsStatus = dsStatus,
+                    runtimeState = runtimeState,
+                    androidStorageMode = prefs.androidStorageMode,
+                    connected = state.connected,
+                    strings = strings,
+                    onBack = { popPage() },
+                    onRefreshDroidspaces = onRefreshDroidspaces,
+                    onConnectContainer = onConnectContainer,
+                    onStartContainer = onStartContainer,
+                    onStopContainer = onStopContainer,
+                    onUpdateStorageMode = onUpdateStorageMode,
+                    onUnlinkContainer = {
+                        pageStack.clear()
+                        onUnlinkContainer()
+                    },
+                    onCheckUpdates = onCheckRuntimeUpdates,
+                    onInstallComponent = onInstallRuntimeComponent,
+                    onUpdateAll = onUpdateAllRuntime,
+                    onInstallCustomApt = onInstallCustomApt
+                )
+                AppPage.PROVIDERS -> ProvidersPage(
+                    providers = providers,
+                    agyProfiles = state.profiles,
+                    strings = strings,
+                    onBack = { popPage() },
+                    onSaveProvider = onSaveProvider,
+                    onDeleteProvider = onDeleteProvider,
+                    onActivateProvider = onActivateProvider,
+                    onTestProvider = onTestProvider,
+                    onDiscoverModels = onDiscoverProviderModels,
+                    onSwitchAgyAccount = onSwitchAccount,
+                    onLoginAgyAccount = onLoginAccount,
+                    onLogoutAgyAccount = onLogoutAccount,
+                    onBackupAgyVault = onBackupAgyVault,
+                    onRestoreAgyVault = onRestoreAgyVault
+                )
+                AppPage.MEMORY -> MemoryPage(
+                    memoryState = memoryState,
+                    strings = strings,
+                    onBack = { popPage() },
+                    onToggleEnabled = onToggleMemory,
+                    onAddMemory = onAddMemory,
+                    onDeleteMemory = onDeleteMemory,
+                    onClearAll = onClearMemories
+                )
+                null -> Unit
+            }
         }
     }
 }

@@ -16,16 +16,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -113,6 +110,12 @@ import com.seven.sins.engine.QuotaState
 import com.seven.sins.engine.ThemeMode
 import com.seven.sins.engine.UserPrefs
 import com.seven.sins.media.AttachmentManager
+import com.seven.sins.ui.components.AppSubPageScaffold
+import com.seven.sins.ui.components.PageChoiceCard
+import com.seven.sins.ui.components.PageNavRow
+import com.seven.sins.ui.components.PagePillButton
+import com.seven.sins.ui.components.PageSectionLabel
+import com.seven.sins.ui.components.PageToggleRow
 import com.seven.sins.ui.theme.JetBrainsMonoFamily
 import com.seven.sins.ui.theme.LocalAppFontFamily
 import com.seven.sins.ui.theme.LocalClaudeColors
@@ -138,39 +141,6 @@ internal fun M3SectionLabel(text: String) {
         color = colors.accent,
         modifier = Modifier.padding(start = 6.dp, top = 4.dp, bottom = 2.dp)
     )
-}
-
-@Composable
-internal fun TonalPillButton(
-    icon: ImageVector,
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val appFont = LocalAppFontFamily.current
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(containerColor)
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(icon, null, tint = contentColor, modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(7.dp))
-        Text(
-            text = label,
-            fontFamily = appFont,
-            fontWeight = FontWeight.Medium,
-            fontSize = 13.sp,
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
 }
 
 /**
@@ -905,21 +875,22 @@ private fun paletteSwatchColor(palette: ColorPalette): Color = when (palette) {
     ColorPalette.NEUTRAL -> Color(0xFFC4C4C4)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsBottomSheet(
+fun SettingsPage(
     prefs: UserPrefs,
     dsStatus: DroidspacesStatus,
     runtimeState: ContainerRuntimeState,
     connected: Boolean,
     providersCount: Int,
+    memoryCount: Int,
     autoApprove: Boolean,
     uploadsBytes: Long,
     hasAllFilesAccess: Boolean,
     strings: UiStrings,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onOpenContainerManager: () -> Unit,
     onOpenProviders: () -> Unit,
+    onOpenMemory: () -> Unit,
     onUpdatePrefs: (ThemeMode, AppLang, FontChoice, Boolean, ColorPalette) -> Unit,
     onUpdateDaemonUrlOverride: (String) -> Unit,
     onToggleAutoApprove: (Boolean) -> Unit,
@@ -929,7 +900,6 @@ fun SettingsBottomSheet(
 ) {
     val colors = LocalClaudeColors.current
     val appFont = LocalAppFontFamily.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var daemonUrlDraft by remember(prefs.daemonUrlOverride) {
         mutableStateOf(prefs.daemonUrlOverride.ifBlank { dsStatus.daemonUrl })
     }
@@ -938,633 +908,422 @@ fun SettingsBottomSheet(
     val installedTools = runtimeState.components.count { it.kind != "agent" && it.installed }
     val updatableCount = runtimeState.components.count { it.installed && it.updateAvailable }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.bgPrimary,
-        contentColor = colors.textPrimary,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.borderDefault) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    AppSubPageScaffold(
+        title = strings.settings,
+        subtitle = if (connected) {
+            "${dsStatus.selectedContainer} · sevensinsd v${runtimeState.daemonVersion.ifBlank { "0.2.0" }}"
+        } else {
+            if (strings.isId) "Droidspaces Linux" else "Droidspaces Linux"
+        },
+        onBack = onBack
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(if (connected) colors.heroContainer else colors.bgSurface)
+                .clickable(onClick = onOpenContainerManager)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = strings.settings,
-                fontFamily = appFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 24.sp,
-                color = colors.textPrimary
+            Icon(
+                imageVector = if (connected) Icons.Outlined.TaskAlt else Icons.Outlined.CloudOff,
+                contentDescription = null,
+                tint = if (connected) colors.onHeroContainer else colors.warning,
+                modifier = Modifier.size(24.dp)
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(if (connected) colors.heroContainer else colors.bgSurface)
-                    .clickable {
-                        onDismiss()
-                        onOpenContainerManager()
-                    }
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Icon(
-                    imageVector = if (connected) Icons.Outlined.TaskAlt else Icons.Outlined.CloudOff,
-                    contentDescription = null,
-                    tint = if (connected) colors.onHeroContainer else colors.warning,
-                    modifier = Modifier.size(24.dp)
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (connected) {
-                                if (strings.isId) "Terhubung" else "Connected"
-                            } else {
-                                if (strings.isId) "Belum Terhubung" else "Disconnected"
-                            },
-                            fontFamily = appFont,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 17.sp,
-                            color = if (connected) colors.onHeroContainer else colors.textPrimary
-                        )
-                        Text(
-                            text = "DROIDSPACES",
-                            fontFamily = appFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            color = if (connected) colors.onAccent else colors.textPrimary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (connected) colors.accent else colors.bgHover)
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = if (connected) {
-                            "${dsStatus.selectedContainer} · $installedAgents agents · $installedTools tools" +
-                                if (updatableCount > 0) " · $updatableCount updates" else ""
+                            if (strings.isId) "Terhubung" else "Connected"
                         } else {
-                            dsStatus.error ?: if (strings.isId) "Ketuk untuk deploy & sambungkan container"
-                            else "Tap to deploy & connect container"
+                            if (strings.isId) "Belum Terhubung" else "Disconnected"
                         },
                         fontFamily = appFont,
-                        fontSize = 12.5.sp,
-                        color = if (connected) colors.onHeroContainer.copy(alpha = 0.80f) else colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 17.sp,
+                        color = if (connected) colors.onHeroContainer else colors.textPrimary
+                    )
+                    Text(
+                        text = "DROIDSPACES",
+                        fontFamily = appFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        color = if (connected) colors.onAccent else colors.textPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (connected) colors.accent else colors.bgHover)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
-            }
-
-            M3SectionLabel(if (strings.isId) "Linux Container & Providers" else "Linux Container & Providers")
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                M3SegmentedActionRow(
-                    icon = Icons.Outlined.Dns,
-                    title = if (strings.isId) "Container, Agent & Tools" else "Container, Agents & Tools",
-                    subtitle = if (updatableCount > 0) {
-                        if (strings.isId) "$updatableCount update upstream tersedia" else "$updatableCount upstream update(s) available"
+                Text(
+                    text = if (connected) {
+                        "${dsStatus.selectedContainer} · $installedAgents agents · $installedTools tools" +
+                            if (updatableCount > 0) " · $updatableCount updates" else ""
                     } else {
-                        if (strings.isId) "Kelola Droidspaces, Hermes, OpenCode, agy & paket"
-                        else "Manage Droidspaces, Hermes, OpenCode, agy & packages"
+                        dsStatus.error ?: if (strings.isId) "Ketuk untuk deploy & sambungkan container"
+                        else "Tap to deploy & connect container"
                     },
-                    shape = m3SegmentedShape(0, 2),
-                    onClick = {
-                        onDismiss()
-                        onOpenContainerManager()
-                    }
+                    fontFamily = appFont,
+                    fontSize = 12.5.sp,
+                    color = if (connected) colors.onHeroContainer.copy(alpha = 0.80f) else colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                M3SegmentedActionRow(
-                    icon = Icons.Outlined.Key,
-                    title = if (strings.isId) "Custom Providers & API Keys" else "Custom Providers & API Keys",
-                    subtitle = if (strings.isId) "$providersCount provider custom · OpenAI/Anthropic + OAuth agy"
-                    else "$providersCount custom provider(s) · OpenAI/Anthropic + agy OAuth",
-                    shape = m3SegmentedShape(1, 2),
-                    onClick = {
-                        onDismiss()
-                        onOpenProviders()
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = if (connected) colors.onHeroContainer.copy(alpha = 0.7f) else colors.textTertiary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        PageSectionLabel(if (strings.isId) "Container, Providers & Memory" else "Container, Providers & Memory")
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            PageNavRow(
+                icon = Icons.Outlined.Dns,
+                title = if (strings.isId) "Container, Agent & Tools" else "Container, Agents & Tools",
+                subtitle = if (updatableCount > 0) {
+                    if (strings.isId) "$updatableCount update upstream tersedia" else "$updatableCount upstream update(s) available"
+                } else {
+                    if (strings.isId) "Kelola Droidspaces, Hermes, OpenCode, agy & paket"
+                    else "Manage Droidspaces, Hermes, OpenCode, agy & packages"
+                },
+                trailingText = dsStatus.selectedContainer.ifBlank { null },
+                shape = m3SegmentedShape(0, 3),
+                onClick = onOpenContainerManager
+            )
+            PageNavRow(
+                icon = Icons.Outlined.Key,
+                title = "Providers & API Keys",
+                subtitle = if (strings.isId) "OpenAI/Anthropic custom + fetch model & OAuth agy"
+                else "Custom OpenAI/Anthropic + model discovery & agy OAuth",
+                trailingText = if (providersCount > 0) "$providersCount" else null,
+                shape = m3SegmentedShape(1, 3),
+                onClick = onOpenProviders
+            )
+            PageNavRow(
+                icon = Icons.Outlined.Psychology,
+                title = "Memory",
+                subtitle = if (strings.isId) "Preferensi persisten lintas sesi & semua agent"
+                else "Persistent notes synced across sessions & agents",
+                trailingText = if (memoryCount > 0) "$memoryCount" else null,
+                shape = m3SegmentedShape(2, 3),
+                onClick = onOpenMemory
+            )
+        }
+
+        PageSectionLabel(if (strings.isId) "Tampilan & Tema" else "Appearance")
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val themeCount = if (supportsDynamic) 5 else 4
+            var rowIdx = 0
+
+            PageChoiceCard(
+                icon = Icons.Outlined.Translate,
+                title = strings.language,
+                subtitle = when (prefs.language) {
+                    AppLang.AUTO -> if (strings.isId) "Ikuti sistem" else "Follow System"
+                    AppLang.ID -> "Indonesia"
+                    AppLang.EN -> "English"
+                },
+                shape = m3SegmentedShape(rowIdx++, themeCount),
+                options = listOf(
+                    AppLang.AUTO to "Auto",
+                    AppLang.ID to "Indonesia",
+                    AppLang.EN to "English"
+                ),
+                selected = prefs.language,
+                onSelect = { lang ->
+                    if (lang != prefs.language) {
+                        onUpdatePrefs(prefs.themeMode, lang, prefs.fontChoice, prefs.dynamicColor, prefs.colorPalette)
+                    }
+                }
+            )
+
+            PageChoiceCard(
+                icon = Icons.Outlined.DarkMode,
+                title = strings.theme,
+                subtitle = when (prefs.themeMode) {
+                    ThemeMode.DARK -> if (strings.isId) "Gelap" else "Dark"
+                    ThemeMode.LIGHT -> if (strings.isId) "Terang" else "Light"
+                    ThemeMode.SYSTEM -> if (strings.isId) "Ikuti sistem" else "Follow system"
+                },
+                shape = m3SegmentedShape(rowIdx++, themeCount),
+                options = listOf(
+                    ThemeMode.DARK to if (strings.isId) "Gelap" else "Dark",
+                    ThemeMode.LIGHT to if (strings.isId) "Terang" else "Light",
+                    ThemeMode.SYSTEM to if (strings.isId) "Sistem" else "System"
+                ),
+                selected = prefs.themeMode,
+                onSelect = { mode ->
+                    if (mode != prefs.themeMode) {
+                        onUpdatePrefs(mode, prefs.language, prefs.fontChoice, prefs.dynamicColor, prefs.colorPalette)
+                    }
+                }
+            )
+
+            if (supportsDynamic) {
+                PageToggleRow(
+                    icon = Icons.Outlined.Palette,
+                    title = if (strings.isId) "Warna dinamis" else "Dynamic colours",
+                    subtitle = if (strings.isId) "Ikuti tema warna sistem (Monet)"
+                    else "Dynamic colours using system themes",
+                    checked = prefs.dynamicColor,
+                    shape = m3SegmentedShape(rowIdx++, themeCount),
+                    onCheckedChange = { enabled ->
+                        onUpdatePrefs(
+                            prefs.themeMode,
+                            prefs.language,
+                            prefs.fontChoice,
+                            enabled,
+                            prefs.colorPalette
+                        )
                     }
                 )
             }
 
-            M3SectionLabel(if (strings.isId) "Tampilan & Tema" else "Theme settings")
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val themeCount = if (supportsDynamic) 5 else 4
-                var rowIdx = 0
-
-                M3SegmentedChoiceCard(
-                    icon = Icons.Outlined.Translate,
-                    title = strings.language,
-                    subtitle = when (prefs.language) {
-                        AppLang.AUTO -> if (strings.isId) "Ikuti sistem" else "Follow System"
-                        AppLang.ID -> "Indonesia"
-                        AppLang.EN -> "English"
-                    },
-                    shape = m3SegmentedShape(rowIdx++, themeCount),
-                    options = listOf(
-                        AppLang.AUTO to "Auto",
-                        AppLang.ID to "Indonesia",
-                        AppLang.EN to "English"
-                    ),
-                    selected = prefs.language,
-                    onSelect = { lang ->
-                        if (lang != prefs.language) {
-                            onUpdatePrefs(prefs.themeMode, lang, prefs.fontChoice, prefs.dynamicColor, prefs.colorPalette)
-                        }
-                    }
-                )
-
-                M3SegmentedChoiceCard(
-                    icon = Icons.Outlined.DarkMode,
-                    title = strings.theme,
-                    subtitle = when (prefs.themeMode) {
-                        ThemeMode.DARK -> if (strings.isId) "Gelap" else "Dark"
-                        ThemeMode.LIGHT -> if (strings.isId) "Terang" else "Light"
-                        ThemeMode.SYSTEM -> if (strings.isId) "Ikuti sistem" else "Follow system"
-                    },
-                    shape = m3SegmentedShape(rowIdx++, themeCount),
-                    options = listOf(
-                        ThemeMode.DARK to if (strings.isId) "Gelap" else "Dark",
-                        ThemeMode.LIGHT to if (strings.isId) "Terang" else "Light",
-                        ThemeMode.SYSTEM to if (strings.isId) "Sistem" else "System"
-                    ),
-                    selected = prefs.themeMode,
-                    onSelect = { mode ->
-                        if (mode != prefs.themeMode) {
-                            onUpdatePrefs(mode, prefs.language, prefs.fontChoice, prefs.dynamicColor, prefs.colorPalette)
-                        }
-                    }
-                )
-
-                if (supportsDynamic) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(m3SegmentedShape(rowIdx++, themeCount))
-                            .background(colors.bgSurface)
-                            .clickable {
-                                onUpdatePrefs(
-                                    prefs.themeMode,
-                                    prefs.language,
-                                    prefs.fontChoice,
-                                    !prefs.dynamicColor,
-                                    prefs.colorPalette
-                                )
-                            }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Palette,
-                            null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (strings.isId) "Warna dinamis" else "Dynamic colours",
-                                fontFamily = appFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 15.sp,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = if (strings.isId) "Ikuti tema warna sistem (Monet)"
-                                else "Dynamic colours using system themes",
-                                fontFamily = appFont,
-                                fontSize = 12.5.sp,
-                                color = colors.textSecondary
-                            )
-                        }
-                        M3ExpressiveSwitch(
-                            checked = prefs.dynamicColor,
-                            onCheckedChange = { enabled ->
-                                onUpdatePrefs(
-                                    prefs.themeMode,
-                                    prefs.language,
-                                    prefs.fontChoice,
-                                    enabled,
-                                    prefs.colorPalette
-                                )
-                            }
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(m3SegmentedShape(rowIdx++, themeCount))
-                        .background(colors.bgSurface)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(11.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Style,
-                            null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (strings.isId) "Gaya palet" else "Palette style",
-                                fontFamily = appFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 15.sp,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = if (prefs.dynamicColor && supportsDynamic) {
-                                    if (strings.isId) "System Monet · ketuk palet untuk override"
-                                    else "System Monet · tap a preset to override"
-                                } else {
-                                    "${paletteLabel(prefs.colorPalette)} Monet"
-                                },
-                                fontFamily = appFont,
-                                fontSize = 12.5.sp,
-                                color = colors.textSecondary
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        ColorPalette.entries.forEach { pal ->
-                            val selected = !prefs.dynamicColor && prefs.colorPalette == pal
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) colors.heroContainer else colors.bgElevated)
-                                    .clickable {
-                                        onUpdatePrefs(
-                                            prefs.themeMode,
-                                            prefs.language,
-                                            prefs.fontChoice,
-                                            false,
-                                            pal
-                                        )
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(paletteSwatchColor(pal))
-                                )
-                                Text(
-                                    text = paletteLabel(pal),
-                                    fontFamily = appFont,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    fontSize = 12.5.sp,
-                                    color = if (selected) colors.onHeroContainer else colors.textPrimary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                M3SegmentedChoiceCard(
-                    icon = Icons.Outlined.FormatSize,
-                    title = strings.bodyFont,
-                    subtitle = when (prefs.fontChoice) {
-                        FontChoice.SYSTEM -> if (strings.isId) "Font sistem" else "System default"
-                        FontChoice.SANS -> "Sans"
-                        FontChoice.SERIF -> "Serif"
-                    },
-                    shape = m3SegmentedShape(rowIdx, themeCount),
-                    options = listOf(
-                        FontChoice.SYSTEM to if (strings.isId) "Sistem" else "System",
-                        FontChoice.SANS to "Sans",
-                        FontChoice.SERIF to "Serif"
-                    ),
-                    selected = prefs.fontChoice,
-                    onSelect = { font ->
-                        if (font != prefs.fontChoice) {
-                            onUpdatePrefs(prefs.themeMode, prefs.language, font, prefs.dynamicColor, prefs.colorPalette)
-                        }
-                    }
-                )
-            }
-
-            M3SectionLabel(if (strings.isId) "Perilaku & Daemon" else "Behaviour & Daemon")
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(m3SegmentedShape(rowIdx++, themeCount))
+                    .background(colors.bgSurface)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(m3SegmentedShape(0, 2))
-                        .background(colors.bgSurface)
-                        .clickable { onToggleAutoApprove(!autoApprove) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Icon(
-                        Icons.Outlined.VerifiedUser,
+                        Icons.Outlined.Style,
                         null,
                         tint = colors.textSecondary,
                         modifier = Modifier.size(22.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = strings.autoApprove,
+                            text = if (strings.isId) "Gaya palet" else "Palette style",
                             fontFamily = appFont,
                             fontWeight = FontWeight.Medium,
                             fontSize = 15.sp,
                             color = colors.textPrimary
                         )
                         Text(
-                            text = if (strings.isId) "Jalankan command & edit file tanpa popup izin"
-                            else "Execute commands & file edits without prompts",
+                            text = if (prefs.dynamicColor && supportsDynamic) {
+                                if (strings.isId) "System Monet · ketuk palet untuk override"
+                                else "System Monet · tap a preset to override"
+                            } else {
+                                "${paletteLabel(prefs.colorPalette)} Monet"
+                            },
                             fontFamily = appFont,
                             fontSize = 12.5.sp,
                             color = colors.textSecondary
                         )
                     }
-                    M3ExpressiveSwitch(
-                        checked = autoApprove,
-                        onCheckedChange = onToggleAutoApprove
-                    )
                 }
-
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(m3SegmentedShape(1, 2))
-                        .background(colors.bgSurface)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Link,
-                            null,
-                            tint = if (connected) colors.accent else colors.warning,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Daemon URL",
-                                fontFamily = appFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 15.sp,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = if (strings.isId) "Default http://127.0.0.1:8787 (port forward Droidspaces)"
-                                else "Default http://127.0.0.1:8787 (Droidspaces port forward)",
-                                fontFamily = appFont,
-                                fontSize = 12.sp,
-                                color = colors.textSecondary
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(colors.bgElevated)
-                            .padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BasicTextField(
-                            value = daemonUrlDraft,
-                            onValueChange = { daemonUrlDraft = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 12.5.sp,
-                                color = colors.textPrimary
-                            ),
-                            cursorBrush = SolidColor(colors.accent),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
+                    ColorPalette.entries.forEach { pal ->
+                        val selected = !prefs.dynamicColor && prefs.colorPalette == pal
+                        Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(colors.accent)
+                                .background(if (selected) colors.heroContainer else colors.bgElevated)
                                 .clickable {
-                                    onDismiss()
-                                    onUpdateDaemonUrlOverride(daemonUrlDraft)
+                                    onUpdatePrefs(
+                                        prefs.themeMode,
+                                        prefs.language,
+                                        prefs.fontChoice,
+                                        false,
+                                        pal
+                                    )
                                 }
-                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(paletteSwatchColor(pal))
+                            )
                             Text(
-                                text = if (strings.isId) "Sambung" else "Connect",
+                                text = paletteLabel(pal),
                                 fontFamily = appFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                color = colors.onAccent
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 12.5.sp,
+                                color = if (selected) colors.onHeroContainer else colors.textPrimary
                             )
                         }
                     }
                 }
             }
 
-            M3SectionLabel(if (strings.isId) "Pemeliharaan" else "Maintenance")
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val showStorage = !hasAllFilesAccess
-                val maintCount = if (showStorage) 3 else 2
-                var mIdx = 0
-
-                if (showStorage) {
-                    M3SegmentedActionRow(
-                        icon = Icons.Outlined.SdStorage,
-                        title = strings.storageAccess,
-                        subtitle = if (strings.isId) "Izinkan akses /sdcard untuk lampiran" else "Allow /sdcard access for files",
-                        shape = m3SegmentedShape(mIdx++, maintCount),
-                        onClick = onRequestStorageAccess
-                    )
+            PageChoiceCard(
+                icon = Icons.Outlined.FormatSize,
+                title = strings.bodyFont,
+                subtitle = when (prefs.fontChoice) {
+                    FontChoice.SYSTEM -> if (strings.isId) "Font sistem" else "System default"
+                    FontChoice.SANS -> "Sans"
+                    FontChoice.SERIF -> "Serif"
+                },
+                shape = m3SegmentedShape(rowIdx, themeCount),
+                options = listOf(
+                    FontChoice.SYSTEM to if (strings.isId) "Sistem" else "System",
+                    FontChoice.SANS to "Sans",
+                    FontChoice.SERIF to "Serif"
+                ),
+                selected = prefs.fontChoice,
+                onSelect = { font ->
+                    if (font != prefs.fontChoice) {
+                        onUpdatePrefs(prefs.themeMode, prefs.language, font, prefs.dynamicColor, prefs.colorPalette)
+                    }
                 }
-
-                M3SegmentedActionRow(
-                    icon = Icons.Outlined.DeleteOutline,
-                    title = strings.clearCache,
-                    subtitle = AttachmentManager.formatBytes(uploadsBytes),
-                    shape = m3SegmentedShape(mIdx++, maintCount),
-                    onClick = onClearUploads
-                )
-
-                M3SegmentedActionRow(
-                    icon = Icons.Outlined.RestartAlt,
-                    title = strings.restartEngine,
-                    subtitle = if (strings.isId) "Mulai ulang proses agent ACP di dalam container"
-                    else "Restart active ACP agent process in container",
-                    shape = m3SegmentedShape(mIdx, maintCount),
-                    onClick = { onRestartEngine(); onDismiss() }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun <T> M3SegmentedChoiceCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    shape: RoundedCornerShape,
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit
-) {
-    val colors = LocalClaudeColors.current
-    val appFont = LocalAppFontFamily.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(colors.bgSurface)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier.size(22.dp)
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontFamily = appFont,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 15.sp,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = subtitle,
-                    fontFamily = appFont,
-                    fontSize = 12.5.sp,
-                    color = colors.textSecondary
-                )
-            }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(999.dp))
-                .background(colors.bgElevated)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            options.forEach { (value, label) ->
-                val active = value == selected
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (active) colors.heroContainer else Color.Transparent)
-                        .clickable { onSelect(value) }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
+
+        PageSectionLabel(if (strings.isId) "Perilaku & Daemon" else "Behaviour & Daemon")
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            PageToggleRow(
+                icon = Icons.Outlined.VerifiedUser,
+                title = strings.autoApprove,
+                subtitle = if (strings.isId) "Jalankan command & edit file tanpa popup izin"
+                else "Execute commands & file edits without prompts",
+                checked = autoApprove,
+                shape = m3SegmentedShape(0, 2),
+                onCheckedChange = onToggleAutoApprove
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(m3SegmentedShape(1, 2))
+                    .background(colors.bgSurface)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = label,
-                        fontFamily = appFont,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        color = if (active) colors.onHeroContainer else colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        Icons.Outlined.Link,
+                        null,
+                        tint = if (connected) colors.accent else colors.warning,
+                        modifier = Modifier.size(22.dp)
                     )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Daemon URL",
+                            fontFamily = appFont,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.sp,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = if (strings.isId) "Default http://127.0.0.1:8787 (port forward Droidspaces)"
+                            else "Default http://127.0.0.1:8787 (Droidspaces port forward)",
+                            fontFamily = appFont,
+                            fontSize = 12.sp,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(colors.bgElevated)
+                        .padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BasicTextField(
+                        value = daemonUrlDraft,
+                        onValueChange = { daemonUrlDraft = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 12.5.sp,
+                            color = colors.textPrimary
+                        ),
+                        cursorBrush = SolidColor(colors.accent),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.accent)
+                            .clickable { onUpdateDaemonUrlOverride(daemonUrlDraft) }
+                            .padding(horizontal = 13.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = if (strings.isId) "Sambung" else "Connect",
+                            fontFamily = appFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = colors.onAccent
+                        )
+                    }
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun M3SegmentedActionRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    shape: RoundedCornerShape,
-    onClick: () -> Unit
-) {
-    val colors = LocalClaudeColors.current
-    val appFont = LocalAppFontFamily.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(colors.bgSurface)
-            .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = colors.textSecondary,
-            modifier = Modifier.size(22.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontFamily = appFont,
-                fontWeight = FontWeight.Medium,
-                fontSize = 15.sp,
-                color = colors.textPrimary
+        PageSectionLabel(if (strings.isId) "Pemeliharaan" else "Maintenance")
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val showStorage = !hasAllFilesAccess
+            val maintCount = if (showStorage) 3 else 2
+            var mIdx = 0
+
+            if (showStorage) {
+                PageNavRow(
+                    icon = Icons.Outlined.SdStorage,
+                    title = strings.storageAccess,
+                    subtitle = if (strings.isId) "Izinkan akses file HP untuk lampiran" else "Allow phone file access for attachments",
+                    shape = m3SegmentedShape(mIdx++, maintCount),
+                    onClick = onRequestStorageAccess
+                )
+            }
+
+            PageNavRow(
+                icon = Icons.Outlined.DeleteOutline,
+                title = strings.clearCache,
+                subtitle = AttachmentManager.formatBytes(uploadsBytes),
+                shape = m3SegmentedShape(mIdx++, maintCount),
+                onClick = onClearUploads
             )
-            Text(
-                text = subtitle,
-                fontFamily = appFont,
-                fontSize = 12.5.sp,
-                color = colors.textSecondary
+
+            PageNavRow(
+                icon = Icons.Outlined.RestartAlt,
+                title = strings.restartEngine,
+                subtitle = if (strings.isId) "Mulai ulang proses agent ACP di dalam container"
+                else "Restart active ACP agent process in container",
+                shape = m3SegmentedShape(mIdx, maintCount),
+                onClick = { onRestartEngine(); onBack() }
             )
         }
-        Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = colors.textTertiary,
-            modifier = Modifier.size(18.dp)
-        )
     }
 }
 
-/**
- * Persistent cross-chat Memory sheet synced to ~/.gemini/config/GEMINI.md.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MemoryBottomSheet(
+fun MemoryPage(
     memoryState: MemoryState,
     strings: UiStrings,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onAddMemory: (String) -> Unit,
     onDeleteMemory: (String) -> Unit,
@@ -1572,7 +1331,6 @@ fun MemoryBottomSheet(
 ) {
     val colors = LocalClaudeColors.current
     val appFont = LocalAppFontFamily.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var input by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
 
@@ -1598,183 +1356,132 @@ fun MemoryBottomSheet(
         )
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.bgPrimary,
-        contentColor = colors.textPrimary,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.borderDefault) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    AppSubPageScaffold(
+        title = "Memory",
+        subtitle = if (strings.isId) "${memoryState.items.size} tersimpan · Sync ke Hermes, AGENTS.md & GEMINI.md"
+        else "${memoryState.items.size} saved · Synced to Hermes, AGENTS.md & GEMINI.md",
+        onBack = onBack,
+        scrollable = false,
+        trailing = {
+            M3ExpressiveSwitch(
+                checked = memoryState.enabled,
+                onCheckedChange = onToggleEnabled
+            )
+        }
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(colors.bgSurface)
+                .padding(start = 16.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Box(modifier = Modifier.weight(1f)) {
+                if (input.isEmpty()) {
+                    Text(
+                        text = if (strings.isId) "Tulis hal yang harus diingat AI..."
+                        else "Add something for sevensins to remember...",
+                        fontFamily = appFont,
+                        fontSize = 13.5.sp,
+                        color = colors.textTertiary
+                    )
+                }
+                BasicTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    textStyle = TextStyle(
+                        fontFamily = appFont,
+                        fontSize = 14.sp,
+                        color = colors.textPrimary
+                    ),
+                    cursorBrush = SolidColor(colors.accent),
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(if (input.isNotBlank()) colors.accent else colors.bgElevated)
+                    .clickable(enabled = input.isNotBlank()) {
+                        onAddMemory(input)
+                        input = ""
+                    },
+                contentAlignment = Alignment.Center
             ) {
+                Icon(
+                    Icons.Rounded.Add,
+                    "Add",
+                    tint = if (input.isNotBlank()) colors.onAccent else colors.textTertiary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (memoryState.items.isEmpty()) {
+                item {
+                    Text(
+                        text = if (strings.isId) "Belum ada memory. Tambahkan preferensi, info device, atau gaya bahasa biar diingat di setiap chat baru."
+                        else "No saved memories yet. Add preferences, device info, or style notes to remember across all chats.",
+                        fontFamily = appFont,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = colors.textTertiary,
+                        modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp)
+                    )
+                }
+            }
+            itemsIndexed(memoryState.items, key = { _, it -> it.id }) { idx, item ->
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(m3SegmentedShape(idx, memoryState.items.size))
+                        .background(colors.bgSurface)
+                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(colors.heroContainer),
-                        contentAlignment = Alignment.Center
+                    Text(
+                        text = item.text,
+                        fontFamily = appFont,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = if (memoryState.enabled) colors.textPrimary else colors.textTertiary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { onDeleteMemory(item.id) },
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
-                            Icons.Outlined.Psychology,
-                            null,
-                            tint = colors.onHeroContainer,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "Memory",
-                            fontFamily = appFont,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 21.sp,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = if (strings.isId) "${memoryState.items.size} tersimpan · Sync ke Hermes, AGENTS.md & GEMINI.md"
-                            else "${memoryState.items.size} saved · Synced to Hermes, AGENTS.md & GEMINI.md",
-                            fontFamily = appFont,
-                            fontSize = 12.sp,
-                            color = colors.textSecondary
+                            Icons.Outlined.DeleteOutline,
+                            strings.delete,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
-                M3ExpressiveSwitch(
-                    checked = memoryState.enabled,
-                    onCheckedChange = onToggleEnabled
-                )
             }
+        }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(colors.bgSurface)
-                    .padding(start = 16.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    if (input.isEmpty()) {
-                        Text(
-                            text = if (strings.isId) "Tulis hal yang harus diingat AI..."
-                            else "Add something for sevensins to remember...",
-                            fontFamily = appFont,
-                            fontSize = 13.5.sp,
-                            color = colors.textTertiary
-                        )
-                    }
-                    BasicTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        textStyle = TextStyle(
-                            fontFamily = appFont,
-                            fontSize = 14.sp,
-                            color = colors.textPrimary
-                        ),
-                        cursorBrush = SolidColor(colors.accent),
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (input.isNotBlank()) colors.accent else colors.bgElevated)
-                        .clickable(enabled = input.isNotBlank()) {
-                            onAddMemory(input)
-                            input = ""
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.Add,
-                        "Add",
-                        tint = if (input.isNotBlank()) colors.onAccent else colors.textTertiary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 90.dp, max = 300.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                if (memoryState.items.isEmpty()) {
-                    item {
-                        Text(
-                            text = if (strings.isId) "Belum ada memory. Tambahkan preferensi, info device, atau gaya bahasa biar diingat di setiap chat baru."
-                            else "No saved memories yet. Add preferences, device info, or style notes to remember across all chats.",
-                            fontFamily = appFont,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            color = colors.textTertiary,
-                            modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp)
-                        )
-                    }
-                }
-                itemsIndexed(memoryState.items, key = { _, it -> it.id }) { idx, item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(m3SegmentedShape(idx, memoryState.items.size))
-                            .background(colors.bgSurface)
-                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = item.text,
-                            fontFamily = appFont,
-                            fontSize = 13.5.sp,
-                            lineHeight = 19.sp,
-                            color = if (memoryState.enabled) colors.textPrimary else colors.textTertiary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { onDeleteMemory(item.id) },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.DeleteOutline,
-                                strings.delete,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (memoryState.items.isNotEmpty()) {
-                TonalPillButton(
-                    icon = Icons.Outlined.DeleteOutline,
-                    label = if (strings.isId) "Hapus Semua Memory" else "Clear All Memories",
-                    containerColor = colors.danger.copy(alpha = 0.14f),
-                    contentColor = colors.danger,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { confirmClear = true }
-                )
-            }
+        if (memoryState.items.isNotEmpty()) {
+            PagePillButton(
+                icon = Icons.Outlined.DeleteOutline,
+                label = if (strings.isId) "Hapus Semua Memory" else "Clear All Memories",
+                containerColor = colors.danger.copy(alpha = 0.14f),
+                contentColor = colors.danger,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { confirmClear = true }
+            )
         }
     }
 }

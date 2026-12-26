@@ -238,6 +238,9 @@ class MainActivity : ComponentActivity() {
                             onDeleteProvider = { vm.deleteProvider(it) },
                             onActivateProvider = { vm.activateProvider(it) },
                             onTestProvider = { vm.testProvider(it) },
+                            onDiscoverProviderModels = { id, mode, url, key ->
+                                vm.discoverProviderModels(id, mode, url, key)
+                            },
                             onSend = { vm.sendPrompt(it) },
                             onStop = { vm.stopTurn() },
                             onNewChat = { vm.newChat() },

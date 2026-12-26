@@ -61,6 +61,7 @@ pub fn build_router(state: AppState, token: AuthToken) -> Router {
         .route("/api/cancel", post(cancel_turn))
         .route("/api/permission", post(resolve_permission))
         .route("/api/providers", get(get_providers).post(upsert_provider))
+        .route("/api/providers/discover", post(discover_provider_models))
         .route("/api/providers/{id}", delete(delete_provider))
         .route("/api/providers/{id}/activate", post(activate_provider))
         .route("/api/providers/{id}/test", post(test_provider_route))
@@ -494,6 +495,55 @@ async fn test_provider_route(
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "Provider not found" }))).into_response();
     };
     let result = test_provider(&state.http, p).await;
+    Json(result).into_response()
+}
+
+#[derive(Deserialize)]
+struct DiscoverProviderBody {
+    id: Option<String>,
+    api_mode: ApiMode,
+    base_url: String,
+    #[serde(default)]
+    api_key: String,
+}
+
+async fn discover_provider_models(
+    State(state): State<AppState>,
+    Json(body): Json<DiscoverProviderBody>,
+) -> impl IntoResponse {
+    let base_url = body.base_url.trim().to_string();
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Base URL must start with http:// or https://" })),
+        )
+            .into_response();
+    }
+    let resolved_key = if !body.api_key.trim().is_empty() {
+        body.api_key.trim().to_string()
+    } else if let Some(ref existing_id) = body.id {
+        let store = load_providers(&state.paths);
+        store
+            .providers
+            .iter()
+            .find(|p| p.id == *existing_id)
+            .map(|p| p.api_key.clone())
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    let probe = CustomProvider {
+        id: body.id.unwrap_or_else(|| "probe".to_string()),
+        name: "Probe".to_string(),
+        api_mode: body.api_mode,
+        base_url,
+        api_key: resolved_key,
+        models: Vec::new(),
+        default_model: String::new(),
+        enabled: true,
+    };
+    let result = test_provider(&state.http, &probe).await;
     Json(result).into_response()
 }
 

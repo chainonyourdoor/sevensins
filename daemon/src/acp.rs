@@ -832,8 +832,17 @@ impl AcpHub {
 
         match kind {
             "config_option_update" => {
-                if let Some(opts) = update.get("configOptions").and_then(|v| v.as_array()) {
-                    inner.config_options = opts.clone();
+                if let Some(opts) = extract_config_options(update) {
+                    inner.config_options = opts;
+                }
+            }
+            "current_mode_update" => {
+                if let Some(mode_id) = update
+                    .get("currentModeId")
+                    .or_else(|| update.get("modeId"))
+                    .and_then(|v| v.as_str())
+                {
+                    update_config_option_value(&mut inner.config_options, "mode", mode_id);
                 }
             }
             "available_commands_update" => {
@@ -1074,8 +1083,8 @@ impl AcpHub {
             inner.messages.clear();
             inner.context_usage = None;
             inner.pending_permissions.clear();
-            if let Some(opts) = res.get("configOptions").and_then(|v| v.as_array()) {
-                inner.config_options = opts.clone();
+            if let Some(opts) = extract_config_options(&res) {
+                inner.config_options = opts;
             }
         }
         self.broadcast_state().await;
@@ -1162,8 +1171,8 @@ impl AcpHub {
             inner.replaying = false;
             if let Ok(ref ok_val) = res {
                 inner.session_id = Some(session_id.to_string());
-                if let Some(opts) = ok_val.get("configOptions").and_then(|v| v.as_array()) {
-                    inner.config_options = opts.clone();
+                if let Some(opts) = extract_config_options(ok_val) {
+                    inner.config_options = opts;
                 }
                 if let Some(found) = inner.sessions.iter().find(|s| s.session_id == session_id) {
                     inner.title = found.title.clone();
@@ -1218,7 +1227,7 @@ impl AcpHub {
             Some(s) => s,
             None => self.new_session(None).await?,
         };
-        let res = self
+        let primary = self
             .send_rpc(
                 "session/set_config_option",
                 json!({
@@ -1228,9 +1237,55 @@ impl AcpHub {
                 }),
                 Duration::from_secs(20),
             )
-            .await?;
-        if let Some(opts) = res.get("configOptions").and_then(|v| v.as_array()) {
-            self.inner.lock().await.config_options = opts.clone();
+            .await;
+
+        match primary {
+            Ok(res) => {
+                let mut inner = self.inner.lock().await;
+                if let Some(opts) = extract_config_options(&res) {
+                    inner.config_options = opts;
+                } else {
+                    update_config_option_value(&mut inner.config_options, config_id, value);
+                }
+            }
+            Err(primary_err) => {
+                let fallback = match config_id {
+                    "model" => Some(
+                        self.send_rpc(
+                            "session/set_model",
+                            json!({
+                                "sessionId": sid,
+                                "modelId": value
+                            }),
+                            Duration::from_secs(20),
+                        )
+                        .await,
+                    ),
+                    "mode" => Some(
+                        self.send_rpc(
+                            "session/set_mode",
+                            json!({
+                                "sessionId": sid,
+                                "modeId": value
+                            }),
+                            Duration::from_secs(20),
+                        )
+                        .await,
+                    ),
+                    _ => None,
+                };
+                match fallback {
+                    Some(Ok(res)) => {
+                        let mut inner = self.inner.lock().await;
+                        if let Some(opts) = extract_config_options(&res) {
+                            inner.config_options = opts;
+                        } else {
+                            update_config_option_value(&mut inner.config_options, config_id, value);
+                        }
+                    }
+                    _ => return Err(primary_err),
+                }
+            }
         }
         self.broadcast_state().await;
         Ok(())
@@ -1648,6 +1703,148 @@ impl AcpHub {
     }
 }
 
+fn extract_config_options(res: &Value) -> Option<Vec<Value>> {
+    let mut out: Vec<Value> = res
+        .get("configOptions")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let has_id = |list: &[Value], target: &str| {
+        list.iter()
+            .any(|item| item.get("id").and_then(|v| v.as_str()) == Some(target))
+    };
+
+    if !has_id(&out, "model") {
+        if let Some(models_obj) = res.get("models").and_then(|v| v.as_object()) {
+            let current = models_obj
+                .get("currentModelId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut items = Vec::new();
+            if let Some(arr) = models_obj.get("availableModels").and_then(|v| v.as_array()) {
+                for m in arr {
+                    let mid = m
+                        .get("modelId")
+                        .or_else(|| m.get("id"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if mid.is_empty() {
+                        continue;
+                    }
+                    let name = m
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(mid);
+                    let desc = m
+                        .get("description")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    items.push(json!({
+                        "value": mid,
+                        "name": name,
+                        "description": desc
+                    }));
+                }
+            }
+            if !items.is_empty() {
+                let effective = if current.is_empty() {
+                    items[0]
+                        .get("value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                } else {
+                    current
+                };
+                out.insert(
+                    0,
+                    json!({
+                        "id": "model",
+                        "name": "Model",
+                        "category": "model",
+                        "currentValue": effective,
+                        "options": items
+                    }),
+                );
+            }
+        }
+    }
+
+    if !has_id(&out, "mode") {
+        if let Some(modes_obj) = res.get("modes").and_then(|v| v.as_object()) {
+            let current = modes_obj
+                .get("currentModeId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut items = Vec::new();
+            if let Some(arr) = modes_obj.get("availableModes").and_then(|v| v.as_array()) {
+                for m in arr {
+                    let mid = m
+                        .get("id")
+                        .or_else(|| m.get("modeId"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if mid.is_empty() {
+                        continue;
+                    }
+                    let name = m
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(mid);
+                    let desc = m
+                        .get("description")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    items.push(json!({
+                        "value": mid,
+                        "name": name,
+                        "description": desc
+                    }));
+                }
+            }
+            if !items.is_empty() {
+                let effective = if current.is_empty() {
+                    items[0]
+                        .get("value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                } else {
+                    current
+                };
+                out.push(json!({
+                    "id": "mode",
+                    "name": "Mode",
+                    "category": "mode",
+                    "currentValue": effective,
+                    "options": items
+                }));
+            }
+        }
+    }
+
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn update_config_option_value(options: &mut [Value], config_id: &str, value: &str) {
+    for item in options.iter_mut() {
+        if item.get("id").and_then(|v| v.as_str()) == Some(config_id) {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("currentValue".to_string(), Value::String(value.to_string()));
+            }
+        }
+    }
+}
+
 fn parse_signed_in_email(raw: &str) -> Option<String> {
     for line in raw.lines() {
         let lower = line.to_ascii_lowercase();
@@ -1798,4 +1995,40 @@ fn extract_signed_in_email(line: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_legacy_acp_models_and_modes() {
+        let payload = json!({
+            "models": {
+                "currentModelId": "opencode/qwen3-coder",
+                "availableModels": [
+                    { "modelId": "opencode/qwen3-coder", "name": "Qwen3 Coder (Free)", "description": "Free tier" },
+                    { "modelId": "custom/gpt-5", "name": "GPT-5" }
+                ]
+            },
+            "modes": {
+                "currentModeId": "code",
+                "availableModes": [
+                    { "id": "code", "name": "Code" },
+                    { "id": "plan", "name": "Plan" }
+                ]
+            }
+        });
+
+        let mut opts = extract_config_options(&payload).expect("expected normalized options");
+        assert_eq!(opts.len(), 2);
+        assert_eq!(opts[0]["id"], "model");
+        assert_eq!(opts[0]["currentValue"], "opencode/qwen3-coder");
+        assert_eq!(opts[0]["options"].as_array().unwrap().len(), 2);
+        assert_eq!(opts[1]["id"], "mode");
+        assert_eq!(opts[1]["currentValue"], "code");
+
+        update_config_option_value(&mut opts, "model", "custom/gpt-5");
+        assert_eq!(opts[0]["currentValue"], "custom/gpt-5");
+    }
 }
