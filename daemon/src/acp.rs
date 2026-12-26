@@ -2,7 +2,7 @@ use crate::config::{load_daemon_prefs, save_daemon_prefs, AgentKind, DaemonPaths
 use crate::providers::{
     collect_provider_env, copy_agy_auth_bundle, export_agy_vault_zip, has_agy_token,
     import_agy_vault_zip, list_agy_profiles, load_providers, logout_agy_profile,
-    switch_agy_profile, AgyProfileView,
+    opencode_provider_id, switch_agy_profile, AgyProfileView, ProvidersStore,
 };
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -170,6 +170,7 @@ struct HubInner {
     agent_name: String,
     agent_version: String,
     session_id: Option<String>,
+    session_draft: bool,
     cwd: String,
     title: String,
     messages: Vec<ChatMessage>,
@@ -220,6 +221,7 @@ impl AcpHub {
             needs_login: false,
             agent_version: String::new(),
             session_id: None,
+            session_draft: false,
             cwd: default_cwd,
             title: String::new(),
             messages: Vec::new(),
@@ -832,7 +834,7 @@ impl AcpHub {
 
         match kind {
             "config_option_update" => {
-                if let Some(opts) = extract_config_options(update) {
+                if let Some(opts) = self.extract_config_options_filtered(update) {
                     inner.config_options = opts;
                 }
             }
@@ -1021,13 +1023,104 @@ impl AcpHub {
         }
     }
 
+    fn extract_config_options_filtered(&self, res: &Value) -> Option<Vec<Value>> {
+        let opts = extract_config_options(res)?;
+        let store = load_providers(&self.paths);
+        let allowed = configured_model_names(&store);
+        Some(filter_model_options(opts, &allowed))
+    }
+
+    async fn delete_draft_session(&self, session_id: &str) {
+        let _ = self
+            .send_rpc(
+                "session/delete",
+                json!({ "sessionId": session_id }),
+                Duration::from_secs(15),
+            )
+            .await;
+    }
+
+    async fn prepare_opencode_preview(self: &Arc<Self>) -> Result<(), String> {
+        self.ensure_started().await?;
+        let cwd = self.inner.lock().await.cwd.clone();
+        let res = self
+            .send_rpc(
+                "session/new",
+                json!({
+                    "cwd": cwd,
+                    "mcpServers": []
+                }),
+                Duration::from_secs(30),
+            )
+            .await?;
+        let sid = res
+            .get("sessionId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let opts = self.extract_config_options_filtered(&res);
+        if !sid.is_empty() {
+            self.delete_draft_session(&sid).await;
+        }
+        {
+            let mut inner = self.inner.lock().await;
+            inner.session_id = None;
+            inner.session_draft = false;
+            inner.title.clear();
+            inner.messages.clear();
+            inner.context_usage = None;
+            inner.pending_permissions.clear();
+            inner.config_options = opts.unwrap_or_default();
+        }
+        self.broadcast_state().await;
+        Ok(())
+    }
+
+    pub async fn prepare_default_session(self: &Arc<Self>) -> Result<(), String> {
+        let active_agent = self.inner.lock().await.prefs.active_agent;
+        if active_agent == AgentKind::Opencode {
+            self.prepare_opencode_preview().await
+        } else {
+            self.new_session(None).await.map(|_| ())
+        }
+    }
+
+    pub async fn restart_agent_process(self: &Arc<Self>) -> Result<(), String> {
+        let draft_id = {
+            let inner = self.inner.lock().await;
+            if inner.prefs.active_agent == AgentKind::Opencode && inner.session_draft {
+                inner.session_id.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(sid) = draft_id {
+            self.delete_draft_session(&sid).await;
+        }
+        self.stop_process().await;
+        self.ensure_started().await?;
+        self.prepare_default_session().await
+    }
+
     pub async fn switch_agent(self: &Arc<Self>, target: AgentKind) -> Result<HubStateSnapshot, String> {
+        let draft_id = {
+            let inner = self.inner.lock().await;
+            if inner.prefs.active_agent == AgentKind::Opencode && inner.session_draft {
+                inner.session_id.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(sid) = draft_id {
+            self.delete_draft_session(&sid).await;
+        }
         {
             let mut inner = self.inner.lock().await;
             inner.prefs.active_agent = target;
             inner.agent_name = target.display_name().to_string();
             inner.agent_version.clear();
             inner.session_id = None;
+            inner.session_draft = false;
             inner.title.clear();
             inner.messages.clear();
             inner.sessions.clear();
@@ -1041,7 +1134,7 @@ impl AcpHub {
         if self.paths.agent_binary(target).is_some() {
             let _ = self.ensure_started().await;
             let _ = self.refresh_sessions().await;
-            let _ = self.new_session(None).await;
+            let _ = self.prepare_default_session().await;
         }
         self.broadcast_state().await;
         Ok(self.snapshot().await)
@@ -1049,6 +1142,22 @@ impl AcpHub {
 
     pub async fn new_session(self: &Arc<Self>, cwd_override: Option<String>) -> Result<String, String> {
         self.ensure_started().await?;
+        let stale_draft = {
+            let inner = self.inner.lock().await;
+            if inner.prefs.active_agent == AgentKind::Opencode && inner.session_draft {
+                inner.session_id.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(sid) = stale_draft {
+            self.delete_draft_session(&sid).await;
+            let mut inner = self.inner.lock().await;
+            if inner.session_id.as_deref() == Some(sid.as_str()) {
+                inner.session_id = None;
+                inner.session_draft = false;
+            }
+        }
         let cwd = {
             let mut inner = self.inner.lock().await;
             if let Some(c) = cwd_override.filter(|s| Path::new(s).is_dir()) {
@@ -1079,11 +1188,12 @@ impl AcpHub {
         {
             let mut inner = self.inner.lock().await;
             inner.session_id = Some(sid.clone());
+            inner.session_draft = true;
             inner.title.clear();
             inner.messages.clear();
             inner.context_usage = None;
             inner.pending_permissions.clear();
-            if let Some(opts) = extract_config_options(&res) {
+            if let Some(opts) = self.extract_config_options_filtered(&res) {
                 inner.config_options = opts;
             }
         }
@@ -1096,6 +1206,15 @@ impl AcpHub {
         let res = self
             .send_rpc("session/list", json!({}), Duration::from_secs(20))
             .await?;
+        let (active_agent, current_session, current_draft, current_title) = {
+            let inner = self.inner.lock().await;
+            (
+                inner.prefs.active_agent,
+                inner.session_id.clone(),
+                inner.session_draft,
+                inner.title.clone(),
+            )
+        };
         let mut out = Vec::new();
         if let Some(arr) = res.get("sessions").and_then(|v| v.as_array()) {
             for item in arr {
@@ -1107,12 +1226,24 @@ impl AcpHub {
                 if sid.is_empty() {
                     continue;
                 }
-                let title = item
+                let mut title = item
                     .get("title")
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or("Untitled")
                     .to_string();
+                if active_agent == AgentKind::Opencode && is_draft_session_title(&title) {
+                    let is_live_current = !current_draft
+                        && current_session.as_deref() == Some(sid.as_str());
+                    if !is_live_current {
+                        continue;
+                    }
+                    title = if current_title.trim().is_empty() {
+                        "Untitled".to_string()
+                    } else {
+                        current_title.clone()
+                    };
+                }
                 let cwd = item
                     .get("cwd")
                     .and_then(|v| v.as_str())
@@ -1141,6 +1272,21 @@ impl AcpHub {
         cwd_opt: Option<String>,
     ) -> Result<(), String> {
         self.ensure_started().await?;
+        let stale_draft = {
+            let inner = self.inner.lock().await;
+            if inner.prefs.active_agent == AgentKind::Opencode && inner.session_draft {
+                inner
+                    .session_id
+                    .as_deref()
+                    .filter(|sid| *sid != session_id)
+                    .map(str::to_string)
+            } else {
+                None
+            }
+        };
+        if let Some(sid) = stale_draft {
+            self.delete_draft_session(&sid).await;
+        }
         let cwd = {
             let mut inner = self.inner.lock().await;
             inner.replaying = true;
@@ -1171,7 +1317,8 @@ impl AcpHub {
             inner.replaying = false;
             if let Ok(ref ok_val) = res {
                 inner.session_id = Some(session_id.to_string());
-                if let Some(opts) = extract_config_options(ok_val) {
+                inner.session_draft = false;
+                if let Some(opts) = self.extract_config_options_filtered(ok_val) {
                     inner.config_options = opts;
                 }
                 if let Some(found) = inner.sessions.iter().find(|s| s.session_id == session_id) {
@@ -1185,9 +1332,14 @@ impl AcpHub {
 
     pub async fn delete_session(self: &Arc<Self>, session_id: &str) -> Result<(), String> {
         let active_agent = self.inner.lock().await.prefs.active_agent;
+        let close_method = if active_agent == AgentKind::Opencode {
+            "session/delete"
+        } else {
+            "session/close"
+        };
         let _ = self
             .send_rpc(
-                "session/close",
+                close_method,
                 json!({ "sessionId": session_id }),
                 Duration::from_secs(10),
             )
@@ -1206,10 +1358,15 @@ impl AcpHub {
         let was_current = {
             let mut inner = self.inner.lock().await;
             inner.sessions.retain(|s| s.session_id != session_id);
-            inner.session_id.as_deref() == Some(session_id)
+            let was = inner.session_id.as_deref() == Some(session_id);
+            if was {
+                inner.session_id = None;
+                inner.session_draft = false;
+            }
+            was
         };
         if was_current {
-            let _ = self.new_session(None).await;
+            let _ = self.prepare_default_session().await;
         } else {
             self.broadcast_state().await;
         }
@@ -1242,7 +1399,7 @@ impl AcpHub {
         match primary {
             Ok(res) => {
                 let mut inner = self.inner.lock().await;
-                if let Some(opts) = extract_config_options(&res) {
+                if let Some(opts) = self.extract_config_options_filtered(&res) {
                     inner.config_options = opts;
                 } else {
                     update_config_option_value(&mut inner.config_options, config_id, value);
@@ -1277,7 +1434,7 @@ impl AcpHub {
                 match fallback {
                     Some(Ok(res)) => {
                         let mut inner = self.inner.lock().await;
-                        if let Some(opts) = extract_config_options(&res) {
+                        if let Some(opts) = self.extract_config_options_filtered(&res) {
                             inner.config_options = opts;
                         } else {
                             update_config_option_value(&mut inner.config_options, config_id, value);
@@ -1317,6 +1474,7 @@ impl AcpHub {
                 return Err("Agent is already busy".to_string());
             }
             inner.busy = true;
+            inner.session_draft = false;
             inner.last_error = None;
             inner.messages.push(ChatMessage {
                 id: format!("u-{}", uuid::Uuid::new_v4()),
@@ -1845,6 +2003,102 @@ fn update_config_option_value(options: &mut [Value], config_id: &str, value: &st
     }
 }
 
+fn is_draft_session_title(title: &str) -> bool {
+    title.trim_start().starts_with("New session - ")
+}
+
+fn insert_model_name(out: &mut HashMap<String, String>, prefix: &str, raw: &str) {
+    let model = raw.trim();
+    if !model.is_empty() {
+        out.insert(format!("{prefix}/{model}"), model.to_string());
+    }
+}
+
+fn configured_model_names(store: &ProvidersStore) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for provider in store.providers.iter().filter(|p| p.enabled) {
+        let prefix = opencode_provider_id(&provider.id);
+        for model in &provider.models {
+            insert_model_name(&mut out, &prefix, model);
+        }
+        insert_model_name(&mut out, &prefix, &provider.default_model);
+    }
+    out
+}
+
+fn filter_model_options(mut options: Vec<Value>, allowed: &HashMap<String, String>) -> Vec<Value> {
+    if allowed.is_empty() {
+        return options;
+    }
+    for item in options.iter_mut() {
+        if item.get("id").and_then(|v| v.as_str()) != Some("model") {
+            continue;
+        }
+        let (current, source) = {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let current = obj
+                .get("currentValue")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let source = obj
+                .get("options")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            (current, source)
+        };
+        let mut filtered: Vec<Value> = Vec::new();
+        for opt in &source {
+            let val = opt.get("value").and_then(|v| v.as_str()).unwrap_or("");
+            if let Some(label) = allowed.get(val) {
+                let mut kept = opt.clone();
+                if let Some(obj) = kept.as_object_mut() {
+                    obj.insert("name".to_string(), Value::String(label.clone()));
+                }
+                filtered.push(kept);
+            }
+        }
+        if filtered.is_empty() {
+            continue;
+        }
+        let current_present = !current.is_empty()
+            && filtered
+                .iter()
+                .any(|o| o.get("value").and_then(|v| v.as_str()) == Some(current.as_str()));
+        if !current_present && !current.is_empty() {
+            if let Some(cur_opt) = source
+                .iter()
+                .find(|o| o.get("value").and_then(|v| v.as_str()) == Some(current.as_str()))
+            {
+                filtered.insert(0, cur_opt.clone());
+            }
+        }
+        let fallback_current = if current_present
+            || filtered
+                .iter()
+                .any(|o| o.get("value").and_then(|v| v.as_str()) == Some(current.as_str()))
+        {
+            None
+        } else {
+            filtered
+                .first()
+                .and_then(|o| o.get("value"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        };
+        if let Some(obj) = item.as_object_mut() {
+            obj.insert("options".to_string(), Value::Array(filtered));
+            if let Some(next) = fallback_current {
+                obj.insert("currentValue".to_string(), Value::String(next));
+            }
+        }
+    }
+    options
+}
+
 fn parse_signed_in_email(raw: &str) -> Option<String> {
     for line in raw.lines() {
         let lower = line.to_ascii_lowercase();
@@ -2030,5 +2284,59 @@ mod tests {
 
         update_config_option_value(&mut opts, "model", "custom/gpt-5");
         assert_eq!(opts[0]["currentValue"], "custom/gpt-5");
+    }
+
+    #[test]
+    fn filters_model_options_to_configured_models() {
+        let mut allowed = HashMap::new();
+        allowed.insert(
+            "sevensins-opencode/deepseek-v4.1-flash-free".to_string(),
+            "deepseek-v4.1-flash-free".to_string(),
+        );
+        allowed.insert(
+            "sevensins-opencode/jev-1.13-free".to_string(),
+            "jev-1.13-free".to_string(),
+        );
+        let opts = vec![json!({
+            "id": "model",
+            "name": "Model",
+            "currentValue": "sevensins-opencode/deepseek-v4.1-flash-free",
+            "options": [
+                { "value": "opencode/claude-fable-5", "name": "opencode / Claude Fable 5" },
+                { "value": "sevensins-opencode/deepseek-v4.1-flash-free", "name": "opencode / deepseek-v4.1-flash-free" },
+                { "value": "sevensins-opencode/jev-1.13-free", "name": "opencode / jev-1.13-free" }
+            ]
+        })];
+
+        let filtered = filter_model_options(opts, &allowed);
+        let options = filtered[0]["options"].as_array().unwrap();
+        assert_eq!(options.len(), 2);
+        assert_eq!(options[0]["value"], "sevensins-opencode/deepseek-v4.1-flash-free");
+        assert_eq!(options[0]["name"], "deepseek-v4.1-flash-free");
+        assert_eq!(options[1]["value"], "sevensins-opencode/jev-1.13-free");
+        assert_eq!(filtered[0]["currentValue"], "sevensins-opencode/deepseek-v4.1-flash-free");
+    }
+
+    #[test]
+    fn keeps_current_model_when_not_in_whitelist() {
+        let mut allowed = HashMap::new();
+        allowed.insert(
+            "sevensins-opencode/deepseek-v4.1-flash-free".to_string(),
+            "deepseek-v4.1-flash-free".to_string(),
+        );
+        let opts = vec![json!({
+            "id": "model",
+            "currentValue": "opencode/old-model",
+            "options": [
+                { "value": "opencode/old-model", "name": "opencode / Old" },
+                { "value": "sevensins-opencode/deepseek-v4.1-flash-free", "name": "opencode / DeepSeek" }
+            ]
+        })];
+
+        let filtered = filter_model_options(opts, &allowed);
+        let options = filtered[0]["options"].as_array().unwrap();
+        assert_eq!(options.len(), 2);
+        assert_eq!(options[0]["value"], "opencode/old-model");
+        assert_eq!(filtered[0]["currentValue"], "opencode/old-model");
     }
 }

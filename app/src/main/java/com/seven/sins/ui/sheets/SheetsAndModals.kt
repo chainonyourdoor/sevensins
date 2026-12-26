@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.TaskAlt
@@ -263,6 +264,7 @@ fun ModelConfigBottomSheet(
     val colors = LocalClaudeColors.current
     val appFont = LocalAppFontFamily.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var modelQuery by remember { mutableStateOf("") }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -297,10 +299,79 @@ fun ModelConfigBottomSheet(
                         else -> group.name
                     }
                     M3SectionLabel(heading)
+                    if (group.id == "model" && group.options.size > 6) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(colors.bgSurface)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Search,
+                                null,
+                                tint = colors.textTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (modelQuery.isEmpty()) {
+                                    Text(
+                                        text = if (strings.isId) "Cari model..." else "Search models...",
+                                        fontFamily = appFont,
+                                        fontSize = 13.sp,
+                                        color = colors.textTertiary
+                                    )
+                                }
+                                BasicTextField(
+                                    value = modelQuery,
+                                    onValueChange = { modelQuery = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        fontFamily = appFont,
+                                        fontSize = 13.sp,
+                                        color = colors.textPrimary
+                                    ),
+                                    cursorBrush = SolidColor(colors.accent),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (modelQuery.isNotEmpty()) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    null,
+                                    tint = colors.textTertiary,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { modelQuery = "" }
+                                )
+                            }
+                        }
+                    }
+                    val normalizedQuery = modelQuery.trim().lowercase(Locale.US)
+                    val visibleOptions = if (group.id == "model" && normalizedQuery.isNotEmpty()) {
+                        group.options.filter { opt ->
+                            opt.name.lowercase(Locale.US).contains(normalizedQuery) ||
+                                opt.value.lowercase(Locale.US).contains(normalizedQuery) ||
+                                opt.description.lowercase(Locale.US).contains(normalizedQuery)
+                        }
+                    } else {
+                        group.options
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        group.options.forEachIndexed { idx, opt ->
+                        if (visibleOptions.isEmpty()) {
+                            Text(
+                                text = if (strings.isId) "Tidak ada model yang cocok" else "No matching models",
+                                fontFamily = appFont,
+                                fontSize = 13.sp,
+                                color = colors.textTertiary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
+                        }
+                        visibleOptions.forEachIndexed { idx, opt ->
                             val selected = opt.value == group.currentValue
-                            val shape = m3SegmentedShape(idx, group.options.size)
+                            val shape = m3SegmentedShape(idx, visibleOptions.size)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

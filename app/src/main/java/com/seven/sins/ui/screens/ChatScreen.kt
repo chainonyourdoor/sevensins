@@ -393,6 +393,7 @@ fun ClaudeChatScreen(
                     state = state,
                     containerName = dsStatus.selectedContainer.ifBlank { prefs.selectedContainer },
                     providersCount = providers.size,
+                    providers = providers,
                     updatableCount = updatableCount,
                     isDrawerOpen = isDrawerOpen,
                     memoryCount = memoryState.items.size,

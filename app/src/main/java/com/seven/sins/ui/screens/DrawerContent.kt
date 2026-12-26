@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.seven.sins.engine.AgentKind
+import com.seven.sins.engine.CustomProvider
 import com.seven.sins.engine.EngineUiState
 import com.seven.sins.engine.SessionSummary
 import com.seven.sins.ui.components.ClaudeSparkMark
@@ -93,6 +94,7 @@ fun ClaudeDrawerContent(
     state: EngineUiState,
     containerName: String,
     providersCount: Int,
+    providers: List<CustomProvider>,
     updatableCount: Int,
     isDrawerOpen: Boolean,
     memoryCount: Int,
@@ -115,6 +117,24 @@ fun ClaudeDrawerContent(
     val appFont = LocalAppFontFamily.current
     val haptic = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val activeProvider = providers.firstOrNull { it.active && it.enabled }
+        ?: providers.firstOrNull { it.enabled }
+    val activeProviderModel = activeProvider?.let { p ->
+        p.defaultModel.trim().ifBlank { p.models.firstOrNull()?.trim().orEmpty() }
+    }.orEmpty()
+    val footerSubtitle = when {
+        state.activeAgent == AgentKind.AGY -> state.activeEmail
+            ?: if (state.connected) "Droidspaces Linux" else "Disconnected"
+        activeProvider != null -> buildString {
+            append(activeProvider.name.ifBlank { activeProvider.id })
+            if (activeProviderModel.isNotEmpty()) {
+                append(" · ")
+                append(activeProviderModel)
+            }
+        }
+        state.connected -> if (strings.isId) "Belum ada provider" else "No provider"
+        else -> "Disconnected"
+    }
     var queryField by remember { mutableStateOf(TextFieldValue("")) }
     val query = queryField.text
     var isSearchEditing by remember { mutableStateOf(false) }
@@ -580,7 +600,7 @@ fun ClaudeDrawerContent(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = state.activeEmail ?: if (state.connected) "Droidspaces Linux" else "Disconnected",
+                            text = footerSubtitle,
                             fontFamily = appFont,
                             fontSize = 11.5.sp,
                             color = colors.onHeroContainer.copy(alpha = 0.78f),

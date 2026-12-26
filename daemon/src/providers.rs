@@ -130,6 +130,15 @@ pub fn mask_key(key: &str) -> String {
     format!("{head}••••{tail}")
 }
 
+pub fn opencode_provider_id(id: &str) -> String {
+    let trimmed = id.trim();
+    if trimmed == "opencode" {
+        "sevensins-opencode".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub fn slugify_id(raw: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
@@ -328,7 +337,7 @@ pub fn sync_opencode_config(paths: &DaemonPaths, store: &ProvidersStore) -> std:
             models_map.insert(dm.to_string(), json!({ "name": dm }));
         }
         providers_obj.insert(
-            p.id.clone(),
+            opencode_provider_id(&p.id),
             json!({
                 "npm": p.api_mode.opencode_npm(),
                 "name": p.name,
@@ -358,7 +367,10 @@ pub fn sync_opencode_config(paths: &DaemonPaths, store: &ProvidersStore) -> std:
                 act.models.first().map(|s| s.as_str()).unwrap_or("")
             };
             if !model_id.is_empty() {
-                obj.insert("model".to_string(), json!(format!("{}/{}", act.id, model_id)));
+                obj.insert(
+                    "model".to_string(),
+                    json!(format!("{}/{}", opencode_provider_id(&act.id), model_id)),
+                );
             } else {
                 obj.remove("model");
             }
@@ -790,6 +802,12 @@ mod tests {
         assert_eq!(oc["provider"]["my-anthropic"]["npm"], "@ai-sdk/anthropic");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn aliases_builtin_opencode_provider_id() {
+        assert_eq!(opencode_provider_id("opencode"), "sevensins-opencode");
+        assert_eq!(opencode_provider_id("my-anthropic"), "my-anthropic");
     }
 
     #[test]

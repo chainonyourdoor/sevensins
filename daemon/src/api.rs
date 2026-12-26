@@ -214,10 +214,8 @@ async fn select_agent(
 }
 
 async fn restart_agent(State(state): State<AppState>) -> impl IntoResponse {
-    state.hub.stop_process().await;
-    match state.hub.ensure_started().await {
+    match state.hub.restart_agent_process().await {
         Ok(()) => {
-            let _ = state.hub.new_session(None).await;
             Json(json!({ "ok": true, "state": state.hub.snapshot().await })).into_response()
         }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
